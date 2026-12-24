@@ -303,3 +303,26 @@ h1 {
   background: linear-gradient(180deg, rgba(8, 15, 23, .18), rgba(8, 15, 23, .55));
   backdrop-filter: none;
 }
+
+.corner-controls {
+  position: absolute;
+  z-index: 7;
+  right: 16px;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  display: flex;
+  gap: 8px;
+}
+.corner-button {
+  padding: 8px 11px;
+  border: 1px solid rgba(190, 214, 235, .4);
+  border-radius: 2px;
+  background: rgba(10, 20, 34, .55);
+  color: #c9dcee;
+  font: 9px "DM Mono", monospace;
+  letter-spacing: .14em;
+  cursor: pointer;
+}
+.corner-button:hover, .corner-button:focus-visible { border-color: rgba(255, 201, 138, .8); color: #ffe2ba; }
+@media (pointer: coarse), (max-width: 760px) {
+  .corner-controls { bottom: auto; top: max(52px, env(safe-area-inset-top)); right: 12px; }
+}

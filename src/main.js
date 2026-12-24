@@ -1,6 +1,11 @@
 import * as THREE from "three";
+import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 
-// NIGHTFOLD — Step 1: deterministic grey-box prototype.
+// NIGHTFOLD — Step 2: atmosphere over the Step 1 simulation.
+// Movement, timing, detection and layout are unchanged from Step 1.
 // Simulation runs at 30 fixed steps per second; rendering is independent.
 
 const THREE_VERSION = "0.170.0";
@@ -31,10 +36,12 @@ const toast = document.querySelector("#toast");
 const warningMeter = document.querySelector("#warning-meter");
 const warningFill = document.querySelector("#warning-fill");
 const caughtMessage = document.querySelector("#caught-message");
+const qualityButton = document.querySelector("#quality-button");
+const soundButton = document.querySelector("#sound-button");
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x9aaebc);
-scene.fog = new THREE.FogExp2(0x9aaebc, 0.022);
+scene.background = new THREE.Color(0x0a1524);
+scene.fog = new THREE.FogExp2(0x101f33, 0.011);
 
 const camera = new THREE.OrthographicCamera(-16, 16, 10, -10, 0.1, 100);
 camera.position.set(15, 22, 18);
@@ -46,14 +53,22 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.12;
+renderer.toneMappingExposure = 1.05;
 
-const hemi = new THREE.HemisphereLight(0xc9d9e7, 0x263543, 1.35);
+// Gentle bloom: only the warm windows, lanterns and gifts should glow.
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.38, 0.65, 0.82);
+composer.addPass(bloomPass);
+composer.addPass(new OutputPass());
+let qualityHigh = true;
+
+const hemi = new THREE.HemisphereLight(0x8fb0d8, 0x1a2a3d, 1.25);
 scene.add(hemi);
-const moon = new THREE.DirectionalLight(0xc6d9ea, 2.0);
+const moon = new THREE.DirectionalLight(0xb4d0f0, 2.3);
 moon.position.set(-8, 18, 9);
 moon.castShadow = true;
-moon.shadow.mapSize.set(1024, 1024);
+moon.shadow.mapSize.set(2048, 2048);
 moon.shadow.camera.left = -18;
 moon.shadow.camera.right = 18;
 moon.shadow.camera.top = 18;
@@ -61,14 +76,33 @@ moon.shadow.camera.bottom = -18;
 moon.shadow.bias = -0.00025;
 scene.add(moon);
 
+function snowPbr(asset, repeatX, repeatY, tint) {
+  const loader = new THREE.TextureLoader();
+  const load = (suffix, srgb) => {
+    const tex = loader.load(`./assets/textures/${asset}_${suffix}_1k.jpg`);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(repeatX, repeatY);
+    tex.anisotropy = 4;
+    if (srgb) tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  };
+  return new THREE.MeshStandardMaterial({
+    color: tint,
+    map: load("diff", true),
+    normalMap: load("nor_gl", false),
+    roughnessMap: load("rough", false),
+    roughness: 1,
+  });
+}
+
 const materials = {
-  snow: new THREE.MeshStandardMaterial({ color: 0xb7c6cf, roughness: 0.96 }),
-  road: new THREE.MeshStandardMaterial({ color: 0x465766, roughness: 1 }),
-  roadEdge: new THREE.MeshStandardMaterial({ color: 0x8599a7, roughness: 1 }),
-  house: new THREE.MeshStandardMaterial({ color: 0x586b7b, roughness: 0.92 }),
-  roof: new THREE.MeshStandardMaterial({ color: 0x344451, roughness: 0.96 }),
-  door: new THREE.MeshStandardMaterial({ color: 0x263743, roughness: 0.9 }),
-  window: new THREE.MeshStandardMaterial({ color: 0xe0ae69, emissive: 0x9b5826, emissiveIntensity: 0.72, roughness: 0.5 }),
+  snow: snowPbr("snow_02", 9, 7, 0xb9cfe2),
+  road: snowPbr("snow_01", 10, 3, 0x7d95ad),
+  roadEdge: snowPbr("snow_02", 12, 1, 0xa9c0d4),
+  house: new THREE.MeshStandardMaterial({ color: 0x415a73, roughness: 0.92 }),
+  roof: snowPbr("snow_01", 2, 2, 0xb4cbdf),
+  door: new THREE.MeshStandardMaterial({ color: 0x1c2a38, roughness: 0.9 }),
+  window: new THREE.MeshStandardMaterial({ color: 0xffc37a, emissive: 0xff9a3c, emissiveIntensity: 1.9, roughness: 0.5 }),
   dark: new THREE.MeshStandardMaterial({ color: 0x15212c, roughness: 0.8 }),
   gate: new THREE.MeshStandardMaterial({ color: 0x70828e, roughness: 0.8, metalness: 0.12 }),
   plate: new THREE.MeshStandardMaterial({ color: 0x8b6e50, emissive: 0x5c3820, emissiveIntensity: 0.24, roughness: 0.88 }),
@@ -123,6 +157,21 @@ function addBox(parent, name, position, size, material, options = {}) {
   return mesh;
 }
 
+let spillAlphaTex = null;
+function spillAlphaTexture() {
+  if (spillAlphaTex) return spillAlphaTex;
+  const canvasEl = document.createElement("canvas");
+  canvasEl.width = canvasEl.height = 128;
+  const ctx = canvasEl.getContext("2d");
+  const grad = ctx.createRadialGradient(64, 64, 4, 64, 64, 64);
+  grad.addColorStop(0, "rgb(255,255,255)");
+  grad.addColorStop(1, "rgb(0,0,0)");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 128, 128);
+  spillAlphaTex = new THREE.CanvasTexture(canvasEl);
+  return spillAlphaTex;
+}
+
 function addHouse(x, z, width, depth, frontSide) {
   const root = new THREE.Group();
   root.position.set(x, 0, z);
@@ -130,17 +179,37 @@ function addHouse(x, z, width, depth, frontSide) {
   houseRoots.push(root);
 
   const bodyHeight = 3.4;
-  const body = addBox(root, "house-body", [0, bodyHeight / 2, 0], [width, bodyHeight, depth], materials.house);
+  // Each house owns cloned materials so it can fade when it hides someone.
+  const fadeMats = [materials.house, materials.roof, materials.door, materials.window].map((m) => {
+    const clone = m.clone();
+    clone.transparent = true;
+    return clone;
+  });
+  const [houseMat, roofMat, doorMat, windowMat] = fadeMats;
+  root.userData.fadeMats = fadeMats;
+  root.userData.opacity = 1;
+  const body = addBox(root, "house-body", [0, bodyHeight / 2, 0], [width, bodyHeight, depth], houseMat);
+  root.userData.body = body;
   blockers.push(body);
   visionBlockers.push(body);
-  addBox(root, "flat-snow-roof", [0, bodyHeight + 0.13, 0], [width + 0.36, 0.3, depth + 0.36], materials.roof);
+  addBox(root, "flat-snow-roof", [0, bodyHeight + 0.13, 0], [width + 0.36, 0.3, depth + 0.36], roofMat);
 
   const frontZ = frontSide === "north" ? depth / 2 + 0.012 : -depth / 2 - 0.012;
-  const door = addBox(root, "door", [0, 1.02, frontZ], [0.84, 2.04, 0.11], materials.door);
+  const door = addBox(root, "door", [0, 1.02, frontZ], [0.84, 2.04, 0.11], doorMat);
+  // Warm window light spilling onto the snow in front of the house.
+  const spill = new THREE.Mesh(
+    new THREE.PlaneGeometry(width * 1.15, 3.0),
+    new THREE.MeshBasicMaterial({ color: 0xff9a3c, alphaMap: spillAlphaTexture(), transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false })
+  );
+  spill.rotation.x = -Math.PI / 2;
+  spill.position.set(0, 0.02, frontZ + (frontSide === "north" ? 1.25 : -1.25));
+  spill.renderOrder = 1;
+  root.add(spill);
+  root.userData.spill = spill;
   // Door geometry sits on the outside face; the building body remains the blocker.
   const windowZ = frontSide === "north" ? frontZ + 0.006 : frontZ - 0.006;
-  addBox(root, "window-left", [-width * 0.29, 2.05, windowZ], [0.62, 0.76, 0.08], materials.window, { castShadow: false });
-  addBox(root, "window-right", [width * 0.29, 2.05, windowZ], [0.62, 0.76, 0.08], materials.window, { castShadow: false });
+  addBox(root, "window-left", [-width * 0.29, 2.05, windowZ], [0.62, 0.76, 0.08], windowMat, { castShadow: false });
+  addBox(root, "window-right", [width * 0.29, 2.05, windowZ], [0.62, 0.76, 0.08], windowMat, { castShadow: false });
   addBox(root, "door-step", [0, 0.12, frontZ + (frontSide === "north" ? 0.32 : -0.32)], [1.2, 0.24, 0.58], materials.roadEdge);
   return door;
 }
@@ -273,6 +342,27 @@ function createCharacter({ isEcho = false } = {}) {
   face.position.set(0, 1.39, 0.22);
   group.add(face);
 
+  if (!isEcho) {
+    // Faint pale outline so the courier reads against dark houses and snow.
+    const outlineMat = new THREE.MeshBasicMaterial({ color: 0xcfe4f2, transparent: true, opacity: 0.32, side: THREE.BackSide, depthWrite: false });
+    const coatOutline = new THREE.Mesh(coat.geometry, outlineMat);
+    coatOutline.position.copy(coat.position);
+    coatOutline.scale.setScalar(1.14);
+    group.add(coatOutline);
+    const hoodOutline = new THREE.Mesh(hood.geometry, outlineMat);
+    hoodOutline.position.copy(hood.position);
+    hoodOutline.scale.set(1.14, 1.16, 1.08);
+    group.add(hoodOutline);
+    const groundRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.36, 0.46, 28),
+      new THREE.MeshBasicMaterial({ color: 0xffc98a, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false })
+    );
+    groundRing.rotation.x = -Math.PI / 2;
+    groundRing.position.y = 0.045;
+    groundRing.renderOrder = 3;
+    group.add(groundRing);
+  }
+
   const lamp = new THREE.Mesh(
     new THREE.SphereGeometry(0.105, 10, 8),
     new THREE.MeshBasicMaterial({ color: 0xffc27c })
@@ -402,6 +492,7 @@ function movePlayer(dt) {
     const nextZ = player.z + dz * speed * dt;
     if (canOccupy(nextX, player.z)) player.x = nextX;
     if (canOccupy(player.x, nextZ)) player.z = nextZ;
+    maybeLeaveFootprint();
   }
   setCharacterPose(playerModel, player.x, player.z, player.yaw);
 }
@@ -573,6 +664,7 @@ function rewindLoop() {
 }
 
 function resetLevel() {
+  clearFootprints();
   for (const echo of echoes) scene.remove(echo.model);
   echoes.length = 0;
   activeTape = [];
@@ -692,6 +784,7 @@ function restoreProgress() {
 }
 
 function startGame() {
+  initAudio();
   resetLevel();
   restoreProgress();
   persistProgress();
@@ -734,21 +827,252 @@ function fixedUpdate() {
   if (loopTick >= LOOP_TICKS) rewindLoop();
 }
 
+// ---- Step 2 atmosphere: falling snow ----
+let snowPoints = null;
+let snowVelocities = null;
+const SNOW_COUNT = 900;
+
 function addSnowDots() {
-  // A small in-code particle field provides readable grey-box depth without image assets.
-  const count = 220;
-  const positions = new Float32Array(count * 3);
-  for (let i = 0; i < count; i++) {
-    positions[i * 3] = (Math.random() - 0.5) * 28;
-    positions[i * 3 + 1] = 0.25 + Math.random() * 8;
-    positions[i * 3 + 2] = (Math.random() - 0.5) * 24;
+  const positions = new Float32Array(SNOW_COUNT * 3);
+  snowVelocities = new Float32Array(SNOW_COUNT * 2);
+  for (let i = 0; i < SNOW_COUNT; i++) {
+    positions[i * 3] = (Math.random() - 0.5) * 32;
+    positions[i * 3 + 1] = Math.random() * 11;
+    positions[i * 3 + 2] = (Math.random() - 0.5) * 27;
+    snowVelocities[i * 2] = 0.55 + Math.random() * 0.75; // fall speed
+    snowVelocities[i * 2 + 1] = Math.random() * Math.PI * 2; // sway phase
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-  const material = new THREE.PointsMaterial({ color: 0xeaf2f6, size: 0.055, transparent: true, opacity: 0.56, depthWrite: false });
-  const points = new THREE.Points(geometry, material);
-  points.name = "greybox-snow-points";
-  scene.add(points);
+  const material = new THREE.PointsMaterial({ color: 0xeaf2f8, size: 0.075, transparent: true, opacity: 0.8, depthWrite: false });
+  snowPoints = new THREE.Points(geometry, material);
+  snowPoints.name = "falling-snow";
+  scene.add(snowPoints);
+}
+
+function updateSnow(dt, now) {
+  if (!snowPoints) return;
+  const pos = snowPoints.geometry.attributes.position;
+  const arr = pos.array;
+  for (let i = 0; i < SNOW_COUNT; i++) {
+    arr[i * 3 + 1] -= snowVelocities[i * 2] * dt;
+    arr[i * 3] += Math.sin(now * 0.0007 + snowVelocities[i * 2 + 1]) * dt * 0.35 - dt * 0.22;
+    if (arr[i * 3 + 1] < 0) {
+      arr[i * 3 + 1] = 10 + Math.random() * 2;
+      arr[i * 3] = (Math.random() - 0.5) * 32;
+      arr[i * 3 + 2] = (Math.random() - 0.5) * 27;
+    }
+  }
+  pos.needsUpdate = true;
+}
+
+// ---- Footprints that stay (pooled instancing) ----
+const FOOTPRINT_MAX = 500;
+let footprintMesh = null;
+let footprintIndex = 0;
+let footprintSide = 1;
+let lastPrintX = null;
+let lastPrintZ = null;
+const printMatrix = new THREE.Matrix4();
+const printQuat = new THREE.Quaternion();
+const printEuler = new THREE.Euler();
+const printScale = new THREE.Vector3();
+const printPos = new THREE.Vector3();
+
+function createFootprints() {
+  const geometry = new THREE.CircleGeometry(0.5, 12);
+  geometry.rotateX(-Math.PI / 2);
+  const material = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, depthWrite: false });
+  footprintMesh = new THREE.InstancedMesh(geometry, material, FOOTPRINT_MAX);
+  footprintMesh.renderOrder = 1;
+  footprintMesh.count = 0;
+  footprintMesh.frustumCulled = false;
+  scene.add(footprintMesh);
+}
+
+function clearFootprints() {
+  footprintIndex = 0;
+  lastPrintX = null;
+  lastPrintZ = null;
+  if (footprintMesh) footprintMesh.count = 0;
+}
+
+function maybeLeaveFootprint() {
+  if (!footprintMesh) return;
+  if (lastPrintX === null) { lastPrintX = player.x; lastPrintZ = player.z; return; }
+  const dx = player.x - lastPrintX;
+  const dz = player.z - lastPrintZ;
+  const stride = player.running ? 0.62 : 0.44;
+  if (dx * dx + dz * dz < stride * stride) return;
+  lastPrintX = player.x;
+  lastPrintZ = player.z;
+  footprintSide = -footprintSide;
+  const perpX = -Math.sin(player.yaw) * 0.14 * footprintSide;
+  const perpZ = Math.cos(player.yaw) * 0.14 * footprintSide;
+  const depth = player.running ? 1.5 : 1.0; // running prints are bigger and darker
+  printEuler.set(0, -player.yaw, 0);
+  printQuat.setFromEuler(printEuler);
+  printPos.set(player.x + perpX, 0.015, player.z + perpZ);
+  printScale.set(0.26 * depth, 1, 0.44 * depth);
+  printMatrix.compose(printPos, printQuat, printScale);
+  const slot = footprintIndex % FOOTPRINT_MAX;
+  footprintMesh.setMatrixAt(slot, printMatrix);
+  footprintMesh.setColorAt(slot, new THREE.Color(player.running ? 0x5f7f9e : 0xa8c2d8));
+  footprintIndex += 1;
+  footprintMesh.count = Math.min(footprintIndex, FOOTPRINT_MAX);
+  footprintMesh.instanceMatrix.needsUpdate = true;
+  if (footprintMesh.instanceColor) footprintMesh.instanceColor.needsUpdate = true;
+  playCrunch(player.running);
+}
+
+// ---- Fade buildings that hide a character or switch ----
+const fadeRaycaster = new THREE.Raycaster();
+function updateBuildingFade(dt) {
+  const targets = [];
+  if (player) targets.push([player.x, player.z]);
+  for (const echo of echoes) if (echo.state && echo.model.visible) targets.push([echo.state.x, echo.state.z]);
+  targets.push([platePosition.x, platePosition.y]);
+  for (const root of houseRoots) {
+    let blocked = false;
+    for (const [tx, tz] of targets) {
+      tempVecA.set(tx, 1.0, tz);
+      tempVecB.copy(tempVecA).sub(camera.position);
+      const dist = tempVecB.length();
+      fadeRaycaster.set(camera.position, tempVecB.normalize());
+      fadeRaycaster.far = dist - 0.6;
+      if (fadeRaycaster.intersectObject(root.userData.body, false).length) { blocked = true; break; }
+    }
+    const target = blocked ? 0.30 : 1;
+    root.userData.opacity += (target - root.userData.opacity) * Math.min(1, dt * 7);
+    const opacity = root.userData.opacity;
+    for (const mat of root.userData.fadeMats) {
+      mat.opacity = opacity;
+      mat.depthWrite = opacity > 0.92;
+    }
+    if (root.userData.spill) root.userData.spill.material.opacity = 0.16 * opacity;
+  }
+}
+
+// ---- Procedural sound (WebAudio, no external audio assets) ----
+let audioCtx = null;
+let audioMaster = null;
+let audioMuted = false;
+let musicStep = 0;
+let musicTimer = null;
+let bellTimer = null;
+const MUSIC_MELODY = [659.25, 783.99, 880.0, 783.99, 659.25, 587.33, 523.25, 587.33,
+                      659.25, 783.99, 1046.5, 987.77, 880.0, 783.99, 659.25, 0];
+const MUSIC_ROOTS = [261.63, 220.0, 174.61, 196.0];
+
+function noiseBuffer(seconds) {
+  const buffer = audioCtx.createBuffer(1, audioCtx.sampleRate * seconds, audioCtx.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+  return buffer;
+}
+
+function initAudio() {
+  if (audioCtx) { if (audioCtx.state === "suspended" && !audioMuted) audioCtx.resume(); return; }
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) return;
+  audioCtx = new Ctx();
+  audioMaster = audioCtx.createGain();
+  audioMaster.gain.value = audioMuted ? 0 : 0.9;
+  audioMaster.connect(audioCtx.destination);
+  // Wind: looping filtered noise with a slow swell.
+  const wind = audioCtx.createBufferSource();
+  wind.buffer = noiseBuffer(3);
+  wind.loop = true;
+  const windFilter = audioCtx.createBiquadFilter();
+  windFilter.type = "lowpass";
+  windFilter.frequency.value = 420;
+  const windGain = audioCtx.createGain();
+  windGain.gain.value = 0.05;
+  const lfo = audioCtx.createOscillator();
+  lfo.frequency.value = 0.07;
+  const lfoGain = audioCtx.createGain();
+  lfoGain.gain.value = 0.028;
+  lfo.connect(lfoGain).connect(windGain.gain);
+  wind.connect(windFilter).connect(windGain).connect(audioMaster);
+  wind.start();
+  lfo.start();
+  // Music box: one extra layer per echo.
+  musicTimer = setInterval(scheduleMusicStep, 420);
+  scheduleBell();
+}
+
+function musicNote(freq, gainValue, decay = 1.6) {
+  if (!audioCtx || !freq) return;
+  const now = audioCtx.currentTime;
+  const osc = audioCtx.createOscillator();
+  osc.type = "sine";
+  osc.frequency.value = freq;
+  const harmonic = audioCtx.createOscillator();
+  harmonic.type = "sine";
+  harmonic.frequency.value = freq * 3;
+  const gain = audioCtx.createGain();
+  gain.gain.setValueAtTime(gainValue, now);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + decay);
+  const harmGain = audioCtx.createGain();
+  harmGain.gain.value = 0.18;
+  osc.connect(gain);
+  harmonic.connect(harmGain).connect(gain);
+  gain.connect(audioMaster);
+  osc.start(now); harmonic.start(now);
+  osc.stop(now + decay); harmonic.stop(now + decay);
+}
+
+function scheduleMusicStep() {
+  if (!audioCtx || audioMuted) return;
+  const step = musicStep % MUSIC_MELODY.length;
+  const layers = Math.min(1 + echoes.length, 4);
+  musicNote(MUSIC_MELODY[step], 0.11);
+  if (layers >= 2 && step % 2 === 0) musicNote(MUSIC_MELODY[step] / 2, 0.05);
+  if (layers >= 3 && MUSIC_MELODY[step]) musicNote(MUSIC_MELODY[step] * 2, 0.028, 0.9);
+  if (layers >= 4 && step % 4 === 0) musicNote(MUSIC_ROOTS[Math.floor(musicStep / 4) % 4], 0.07, 2.4);
+  musicStep += 1;
+}
+
+function scheduleBell() {
+  bellTimer = setTimeout(() => {
+    if (audioCtx && !audioMuted) {
+      musicNote(392.0, 0.045, 4.5);
+      musicNote(587.33, 0.018, 3.5);
+    }
+    scheduleBell();
+  }, 16000 + Math.random() * 18000);
+}
+
+function playCrunch(running) {
+  if (!audioCtx || audioMuted || gameState !== "playing") return;
+  const source = audioCtx.createBufferSource();
+  source.buffer = noiseBuffer(0.12);
+  const filter = audioCtx.createBiquadFilter();
+  filter.type = "bandpass";
+  filter.frequency.value = running ? 700 : 950;
+  filter.Q.value = 0.8;
+  const gain = audioCtx.createGain();
+  const now = audioCtx.currentTime;
+  gain.gain.setValueAtTime(running ? 0.16 : 0.09, now);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.11);
+  source.connect(filter).connect(gain).connect(audioMaster);
+  source.start(now);
+}
+
+// ---- Quality toggle ----
+function applyQuality() {
+  const ratio = qualityHigh ? Math.min(window.devicePixelRatio || 1, 1.7) : 1;
+  renderer.setPixelRatio(ratio);
+  composer.setPixelRatio(ratio);
+  bloomPass.enabled = qualityHigh;
+  if (snowPoints) snowPoints.geometry.setDrawRange(0, qualityHigh ? SNOW_COUNT : 260);
+  const shadowSize = qualityHigh ? 2048 : 1024;
+  if (moon.shadow.mapSize.x !== shadowSize) {
+    moon.shadow.mapSize.set(shadowSize, shadowSize);
+    if (moon.shadow.map) { moon.shadow.map.dispose(); moon.shadow.map = null; }
+  }
+  qualityButton.textContent = qualityHigh ? "QUALITY HIGH" : "QUALITY LOW";
+  resize();
 }
 
 let touchRunHeld = false;
@@ -768,6 +1092,12 @@ function setupInput() {
   document.querySelector("#start-button").addEventListener("click", startGame);
   document.querySelector("#retry-button").addEventListener("click", retryLoop);
   document.querySelector("#replay-button").addEventListener("click", startGame);
+  qualityButton.addEventListener("click", () => { qualityHigh = !qualityHigh; applyQuality(); });
+  soundButton.addEventListener("click", () => {
+    audioMuted = !audioMuted;
+    soundButton.textContent = audioMuted ? "SOUND OFF" : "SOUND ON";
+    if (audioMaster) audioMaster.gain.value = audioMuted ? 0 : 0.9;
+  });
 
   document.querySelectorAll(".touch-key").forEach((button) => {
     const key = button.dataset.key;
@@ -796,13 +1126,32 @@ function resize() {
   const width = Math.max(1, shell.clientWidth);
   const height = Math.max(1, shell.clientHeight);
   const aspect = width / height;
-  const viewHeight = 20;
-  camera.left = -viewHeight * aspect / 2;
-  camera.right = viewHeight * aspect / 2;
-  camera.top = viewHeight / 2;
-  camera.bottom = -viewHeight / 2;
+  // Fit the whole level (x -14.5..14.5, z -13..13, houses up to y 3.7)
+  // on screen at any aspect, including portrait phones.
+  camera.updateMatrixWorld(true);
+  const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
+  const up = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1);
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const x of [-14.6, 14.6]) for (const z of [-13.1, 13.1]) for (const y of [0, 3.8]) {
+    const corner = new THREE.Vector3(x, y, z);
+    const px = corner.dot(right);
+    const py = corner.dot(up);
+    minX = Math.min(minX, px); maxX = Math.max(maxX, px);
+    minY = Math.min(minY, py); maxY = Math.max(maxY, py);
+  }
+  const neededW = (maxX - minX) * 1.03;
+  const neededH = (maxY - minY) * 1.03;
+  const viewHeight = Math.max(neededH, neededW / aspect);
+  const viewWidth = viewHeight * aspect;
+  const centerX = (minX + maxX) / 2;
+  const centerY = (minY + maxY) / 2;
+  camera.left = centerX - viewWidth / 2;
+  camera.right = centerX + viewWidth / 2;
+  camera.top = centerY + viewHeight / 2;
+  camera.bottom = centerY - viewHeight / 2;
   camera.updateProjectionMatrix();
   renderer.setSize(width, height, false);
+  composer.setSize(width, height);
 }
 
 function renderLoop(now) {
@@ -832,13 +1181,16 @@ function renderLoop(now) {
   for (const target of giftTargets) {
     if (!target.delivered) target.halo.scale.setScalar(pulse);
   }
-  renderer.render(scene, camera);
+  updateSnow(frameDelta, now);
+  updateBuildingFade(frameDelta);
+  composer.render();
 }
 
 function init() {
   createStreet();
   createPlayer();
   addSnowDots();
+  createFootprints();
   setupInput();
   resize();
   window.addEventListener("resize", resize);
@@ -847,7 +1199,7 @@ function init() {
     previousTime = time;
     renderLoop(time);
   });
-  console.info(`NIGHTFOLD Step 1 ready — Three.js ${THREE_VERSION}; fixed simulation ${STEP_HZ} Hz.`);
+  console.info(`NIGHTFOLD Step 2 ready — Three.js ${THREE_VERSION}; fixed simulation ${STEP_HZ} Hz.`);
 }
 
 init();
