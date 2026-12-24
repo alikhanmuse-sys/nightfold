@@ -49,8 +49,8 @@
     <section class="overlay result-screen" id="caught-screen" hidden>
       <div class="result-kicker">HOLLOW STREET</div>
       <h2>CAUGHT</h2>
-      <p>The lantern found you.</p>
-      <button class="primary-button" id="retry-button" type="button">RESTART <span>R</span></button>
+      <p id="caught-message">The lantern found you.</p>
+      <button class="primary-button" id="retry-button" type="button">RETRY THIS LOOP <span>R</span></button>
     </section>
 
     <section class="overlay result-screen" id="clear-screen" hidden>
@@ -73,6 +73,10 @@
       </div>
     </div>
 
+    <div class="warning-meter" id="warning-meter" hidden aria-label="Detection warning">
+      <span>SEEN</span>
+      <div class="warning-track"><div class="warning-fill" id="warning-fill"></div></div>
+    </div>
     <div class="toast" id="toast" aria-live="polite"></div>
   </main>
   <script>
