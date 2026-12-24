@@ -1,0 +1,8 @@
+NIGHTFOLD Step 1 project files
+
+The original JavaScript, HTML, CSS, and README content in this project is provided for use and modification by the recipient.
+
+Third-party components are not relicensed by this notice:
+- Three.js 0.170.0 is MIT-licensed by its authors. See the upstream licence:
+  https://github.com/mrdoob/three.js/blob/r170/LICENSE
+- DM Mono and Manrope are Google Fonts families distributed under the SIL Open Font License. See each font family's upstream licence information at Google Fonts.

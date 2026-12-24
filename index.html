@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#101923" />
+  <title>NIGHTFOLD — Hollow Street</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./src/style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <main id="game-shell" aria-label="NIGHTFOLD game">
+    <canvas id="game-canvas"></canvas>
+
+    <div class="vignette" aria-hidden="true"></div>
+    <div class="grain" aria-hidden="true"></div>
+
+    <header class="hud" id="hud" hidden>
+      <div class="hud-time" id="time-readout">75.0</div>
+      <div class="hud-echoes"><span class="echo-symbol" aria-hidden="true">◉</span><span id="echo-count">0</span></div>
+      <div class="hud-gifts" id="gift-readout" aria-label="Gifts delivered">
+        <span class="gift-pip"></span><span class="gift-pip"></span><span class="gift-pip"></span>
+      </div>
+    </header>
+
+    <div class="play-hint" id="play-hint" hidden>WASD MOVE · SHIFT RUN · E DELIVER</div>
+
+    <section class="overlay start-screen" id="start-screen">
+      <div class="title-lockup">
+        <div class="eyebrow">CHRISTMAS EVE / 00:17</div>
+        <h1>NIGHTFOLD</h1>
+        <div class="level-name">HOLLOW STREET</div>
+      </div>
+      <button class="primary-button" id="start-button" type="button">BEGIN NIGHT</button>
+      <p class="server-warning" id="server-warning" hidden>OPEN THROUGH LOCALHOST · SEE README</p>
+      <div class="start-controls">WASD MOVE <span>·</span> SHIFT RUN <span>·</span> E DELIVER</div>
+      <div class="start-foot">A NIGHT THAT WILL NOT STAY STILL</div>
+    </section>
+
+    <section class="overlay result-screen" id="caught-screen" hidden>
+      <div class="result-kicker">HOLLOW STREET</div>
+      <h2>CAUGHT</h2>
+      <p>The lantern found you.</p>
+      <button class="primary-button" id="retry-button" type="button">RESTART <span>R</span></button>
+    </section>
+
+    <section class="overlay result-screen" id="clear-screen" hidden>
+      <div class="result-kicker">HOLLOW STREET</div>
+      <h2>DELIVERED</h2>
+      <p>The last window goes dark.</p>
+      <button class="primary-button" id="replay-button" type="button">PLAY AGAIN <span>R</span></button>
+    </section>
+
+    <div class="touch-ui" id="touch-ui" aria-label="Touch controls" hidden>
+      <div class="touch-pad" aria-label="Movement">
+        <button class="touch-key touch-up" data-key="KeyW" aria-label="Move up">↑</button>
+        <button class="touch-key touch-left" data-key="KeyA" aria-label="Move left">←</button>
+        <button class="touch-key touch-down" data-key="KeyS" aria-label="Move down">↓</button>
+        <button class="touch-key touch-right" data-key="KeyD" aria-label="Move right">→</button>
+      </div>
+      <div class="touch-actions">
+        <button class="touch-action" id="touch-run" aria-label="Run" aria-pressed="false">⇧</button>
+        <button class="touch-action deliver-action" id="touch-deliver" aria-label="Deliver">E</button>
+      </div>
+    </div>
+
+    <div class="toast" id="toast" aria-live="polite"></div>
+  </main>
+  <script>
+    // ES modules cannot be loaded from file:// in standard browser security contexts.
+    if (window.location.protocol === "file:") {
+      document.documentElement.classList.add("file-protocol");
+      window.addEventListener("DOMContentLoaded", () => {
+        const button = document.querySelector("#start-button");
+        const warning = document.querySelector("#server-warning");
+        if (button) {
+          button.disabled = true;
+          button.textContent = "RUN LOCAL SERVER";
+        }
+        if (warning) warning.hidden = false;
+      });
+    }
+  </script>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
