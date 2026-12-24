@@ -13,6 +13,8 @@ const PLAYER_RADIUS = 0.34;
 const VISION_RANGE = 7.0;
 const VISION_HALF_ANGLE = 0.48;
 const STORAGE_KEY = "nightfold.step1.hollowStreet";
+const GRACE_TICKS = STEP_HZ * 3;
+const WARNING_TICKS = Math.round(STEP_HZ * 0.7);
 
 const canvas = document.querySelector("#game-canvas");
 const shell = document.querySelector("#game-shell");
@@ -26,6 +28,9 @@ const caughtScreen = document.querySelector("#caught-screen");
 const clearScreen = document.querySelector("#clear-screen");
 const touchUI = document.querySelector("#touch-ui");
 const toast = document.querySelector("#toast");
+const warningMeter = document.querySelector("#warning-meter");
+const warningFill = document.querySelector("#warning-fill");
+const caughtMessage = document.querySelector("#caught-message");
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x9aaebc);
@@ -97,6 +102,8 @@ let gateMesh;
 let plateMesh;
 let gateLight;
 let lastRunWasCaught = false;
+let warningTicks = 0;
+let warningEcho = null;
 
 const giftLocations = [
   { x: -6.35, z: -4.55, label: "A" },
@@ -280,10 +287,12 @@ function createCharacter({ isEcho = false } = {}) {
   if (isEcho) {
     const vision = new THREE.Mesh(
       createVisionGeometry(VISION_RANGE, VISION_HALF_ANGLE),
-      new THREE.MeshBasicMaterial({ color: 0xf0c58f, transparent: true, opacity: 0.12, side: THREE.DoubleSide, depthWrite: false })
+      new THREE.MeshBasicMaterial({ color: 0xf0c58f, transparent: true, opacity: 0.30, side: THREE.DoubleSide, depthWrite: false })
     );
-    vision.position.set(0, 1.0, 0);
+    vision.position.set(0, 0.06, 0);
+    vision.renderOrder = 2;
     group.add(vision);
+    group.userData.vision = vision;
     const ring = new THREE.Mesh(
       new THREE.RingGeometry(0.22, 0.38, 20),
       new THREE.MeshBasicMaterial({ color: 0xd8eaf0, transparent: true, opacity: 0.35, side: THREE.DoubleSide })
@@ -291,6 +300,7 @@ function createCharacter({ isEcho = false } = {}) {
     ring.rotation.x = -Math.PI / 2;
     ring.position.y = 0.055;
     group.add(ring);
+    group.userData.ring = ring;
   }
 
   scene.add(group);
@@ -312,6 +322,32 @@ function createVisionGeometry(range, halfAngle) {
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
   return geometry;
+}
+
+function updateVisionCone(echo) {
+  const vision = echo.model.userData.vision;
+  if (!vision || !echo.state) return;
+  const segments = 28;
+  const positions = [0, 0, 0];
+  const indices = [];
+  scene.updateMatrixWorld(true);
+  for (let i = 0; i <= segments; i++) {
+    const a = -VISION_HALF_ANGLE + (2 * VISION_HALF_ANGLE * i) / segments;
+    const worldAngle = echo.state.yaw + a;
+    tempVecA.set(echo.state.x, 1.0, echo.state.z);
+    tempVecB.set(Math.cos(worldAngle), 0, Math.sin(worldAngle));
+    raycaster.set(tempVecA, tempVecB);
+    raycaster.far = VISION_RANGE;
+    const hits = raycaster.intersectObjects(visionBlockers, false);
+    const dist = hits.length ? Math.max(0.15, hits[0].distance) : VISION_RANGE;
+    positions.push(Math.sin(a) * dist, 0, Math.cos(a) * dist);
+  }
+  for (let i = 1; i <= segments; i++) indices.push(0, i, i + 1);
+  vision.geometry.dispose();
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  vision.geometry = geometry;
 }
 
 function setCharacterPose(group, x, z, yaw) {
@@ -380,6 +416,7 @@ function updateEchoesForTick(tick) {
     echo.model.visible = true;
     echo.state = state;
     setCharacterPose(echo.model, state.x, state.z, state.yaw);
+    updateVisionCone(echo);
   }
 }
 
@@ -428,13 +465,46 @@ function echoSeesPlayer(echo) {
   return hasLineOfSight(state.x, state.z, player.x, player.z);
 }
 
-function checkDetection() {
-  scene.updateMatrixWorld(true);
+function updateWarningMeter() {
+  const ratio = warningTicks / WARNING_TICKS;
+  warningMeter.hidden = warningTicks <= 0;
+  warningFill.style.width = `${Math.min(100, ratio * 100)}%`;
   for (const echo of echoes) {
-    if (echoSeesPlayer(echo)) {
-      failRun();
+    const vision = echo.model.userData.vision;
+    const ring = echo.model.userData.ring;
+    const active = echo === warningEcho && warningTicks > 0;
+    if (vision) {
+      vision.material.color.setHex(active ? 0xff5a45 : 0xf0c58f);
+      vision.material.opacity = active ? 0.45 : 0.30;
+    }
+    if (ring) ring.material.color.setHex(active ? 0xff5a45 : 0xd8eaf0);
+  }
+}
+
+function checkDetection() {
+  if (loopTick < GRACE_TICKS) {
+    warningTicks = 0;
+    warningEcho = null;
+    updateWarningMeter();
+    return false;
+  }
+  scene.updateMatrixWorld(true);
+  let seeing = null;
+  for (const echo of echoes) {
+    if (echoSeesPlayer(echo)) { seeing = echo; break; }
+  }
+  if (seeing) {
+    warningEcho = seeing;
+    warningTicks += 1;
+    updateWarningMeter();
+    if (warningTicks >= WARNING_TICKS) {
+      failRun(seeing);
       return true;
     }
+  } else if (warningTicks > 0) {
+    warningTicks = Math.max(0, warningTicks - 2);
+    if (warningTicks === 0) warningEcho = null;
+    updateWarningMeter();
   }
   return false;
 }
@@ -494,8 +564,11 @@ function rewindLoop() {
   player.yaw = 0;
   player.running = false;
   setCharacterPose(playerModel, player.x, player.z, player.yaw);
+  warningTicks = 0;
+  warningEcho = null;
+  updateWarningMeter();
   updateEchoesForTick(0);
-  showToast("TIME REWINDS");
+  showToast("TIME REWINDS · 3S GRACE");
   updateHud();
 }
 
@@ -508,6 +581,9 @@ function resetLevel() {
   gateOpenUntil = 0;
   gateOpen = false;
   lastRunWasCaught = false;
+  warningTicks = 0;
+  warningEcho = null;
+  updateWarningMeter();
   player.x = PLAYER_START.x;
   player.z = PLAYER_START.y;
   player.yaw = 0;
@@ -522,14 +598,44 @@ function resetLevel() {
   updateHud();
 }
 
-function failRun() {
-  try { localStorage.removeItem(STORAGE_KEY); } catch (error) { console.warn("Could not clear NIGHTFOLD progress:", error); }
+function failRun(seeingEcho) {
   gameState = "caught";
   lastRunWasCaught = true;
+  const index = echoes.indexOf(seeingEcho);
+  caughtMessage.textContent = index >= 0
+    ? `Echo ${index + 1} saw you. Its lantern cone is marked red.`
+    : "The lantern found you.";
+  warningEcho = seeingEcho;
+  updateWarningMeter();
+  persistProgress();
   hud.hidden = true;
   playHint.hidden = true;
   touchUI.hidden = true;
   caughtScreen.hidden = false;
+}
+
+function retryLoop() {
+  activeTape = [];
+  loopTick = 0;
+  gateOpenUntil = 0;
+  gateOpen = false;
+  warningTicks = 0;
+  warningEcho = null;
+  updateWarningMeter();
+  player.x = PLAYER_START.x;
+  player.z = PLAYER_START.y;
+  player.yaw = 0;
+  player.running = false;
+  setCharacterPose(playerModel, player.x, player.z, player.yaw);
+  updateEchoesForTick(0);
+  gameState = "playing";
+  caughtScreen.hidden = true;
+  hud.hidden = false;
+  playHint.hidden = false;
+  touchUI.hidden = false;
+  previousTime = performance.now();
+  showToast("RETRY · 3S GRACE");
+  updateHud();
 }
 
 function completeLevel() {
@@ -652,14 +758,15 @@ function setupInput() {
     if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(event.code)) event.preventDefault();
     keys.add(event.code);
     if (event.code === "KeyE" && gameState === "playing" && !event.repeat) deliverGift();
-    if (event.code === "KeyR" && (gameState === "caught" || gameState === "clear")) startGame();
+    if (event.code === "KeyR" && gameState === "caught") retryLoop();
+    if (event.code === "KeyR" && gameState === "clear") startGame();
     if (event.code === "Enter" && gameState === "title") startGame();
   });
   window.addEventListener("keyup", (event) => keys.delete(event.code));
   window.addEventListener("blur", () => keys.clear());
 
   document.querySelector("#start-button").addEventListener("click", startGame);
-  document.querySelector("#retry-button").addEventListener("click", startGame);
+  document.querySelector("#retry-button").addEventListener("click", retryLoop);
   document.querySelector("#replay-button").addEventListener("click", startGame);
 
   document.querySelectorAll(".touch-key").forEach((button) => {

@@ -273,3 +273,33 @@ h1 {
   .primary-button { margin-top: 24px; }
   .start-controls { margin-top: 16px; }
 }
+
+.warning-meter {
+  position: absolute;
+  z-index: 5;
+  top: 64px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #ff8a76;
+  font: 10px "DM Mono", monospace;
+  letter-spacing: .22em;
+}
+.warning-meter[hidden] { display: none !important; }
+.warning-track {
+  width: 150px;
+  height: 5px;
+  border: 1px solid rgba(255, 138, 118, .65);
+  background: rgba(20, 10, 10, .45);
+}
+.warning-fill {
+  width: 0;
+  height: 100%;
+  background: #ff5a45;
+}
+#caught-screen {
+  background: linear-gradient(180deg, rgba(8, 15, 23, .18), rgba(8, 15, 23, .55));
+  backdrop-filter: none;
+}
