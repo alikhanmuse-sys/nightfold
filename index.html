@@ -46,7 +46,8 @@
         <h1>NIGHTFOLD</h1>
         <div class="level-name">HOLLOW STREET</div>
       </div>
-      <button class="primary-button" id="start-button" type="button">BEGIN NIGHT</button>
+      <button class="primary-button" id="start-button" type="button">LEVEL 1 · HOLLOW STREET</button>
+      <button class="primary-button level2-button" id="level2-button" type="button">LEVEL 2 · FROZEN HARBOUR</button>
       <p class="server-warning" id="server-warning" hidden>OPEN THROUGH LOCALHOST · SEE README</p>
       <div class="start-controls">WASD MOVE <span>·</span> SHIFT RUN <span>·</span> E DELIVER</div>
       <div class="start-foot">A NIGHT THAT WILL NOT STAY STILL</div>
@@ -54,7 +55,7 @@
 
     <section class="overlay result-screen" id="caught-screen" hidden>
       <div class="result-kicker">HOLLOW STREET</div>
-      <h2>CAUGHT</h2>
+      <h2 id="caught-heading">CAUGHT</h2>
       <p id="caught-message">The lantern found you.</p>
       <button class="primary-button" id="retry-button" type="button">RETRY THIS LOOP <span>R</span></button>
     </section>
@@ -63,6 +64,7 @@
       <div class="result-kicker">HOLLOW STREET</div>
       <h2>DELIVERED</h2>
       <p>The last window goes dark.</p>
+      <button class="primary-button" id="next-level-button" type="button" hidden>NEXT · FROZEN HARBOUR</button>
       <button class="primary-button" id="replay-button" type="button">PLAY AGAIN <span>R</span></button>
     </section>
 
