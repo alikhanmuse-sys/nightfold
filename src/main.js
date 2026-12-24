@@ -61,7 +61,18 @@ composer.addPass(new RenderPass(scene, camera));
 const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.38, 0.65, 0.82);
 composer.addPass(bloomPass);
 composer.addPass(new OutputPass());
-let qualityHigh = true;
+const QUALITY_STORAGE_KEY = "nightfold.quality";
+const isPhone = window.matchMedia("(pointer: coarse)").matches
+  || Math.min(window.innerWidth, window.innerHeight) <= 600;
+function initialQualityHigh() {
+  try {
+    const saved = localStorage.getItem(QUALITY_STORAGE_KEY);
+    if (saved === "high") return true;
+    if (saved === "low") return false;
+  } catch (error) { /* storage unavailable: fall through to device default */ }
+  return !isPhone;
+}
+let qualityHigh = initialQualityHigh();
 
 const hemi = new THREE.HemisphereLight(0x8fb0d8, 0x1a2a3d, 1.25);
 scene.add(hemi);
@@ -1061,12 +1072,17 @@ function playCrunch(running) {
 
 // ---- Quality toggle ----
 function applyQuality() {
-  const ratio = qualityHigh ? Math.min(window.devicePixelRatio || 1, 1.7) : 1;
+  // Mobile High is lightened (resolution, shadows, bloom); desktop High unchanged.
+  // Cone materials are never touched here, so cones stay equally clear in both modes.
+  const ratioCap = isPhone ? 1.25 : 1.7;
+  const ratio = qualityHigh ? Math.min(window.devicePixelRatio || 1, ratioCap) : 1;
   renderer.setPixelRatio(ratio);
   composer.setPixelRatio(ratio);
   bloomPass.enabled = qualityHigh;
+  bloomPass.strength = isPhone ? 0.25 : 0.38;
+  bloomPass.radius = isPhone ? 0.45 : 0.65;
   if (snowPoints) snowPoints.geometry.setDrawRange(0, qualityHigh ? SNOW_COUNT : 260);
-  const shadowSize = qualityHigh ? 2048 : 1024;
+  const shadowSize = qualityHigh && !isPhone ? 2048 : 1024;
   if (moon.shadow.mapSize.x !== shadowSize) {
     moon.shadow.mapSize.set(shadowSize, shadowSize);
     if (moon.shadow.map) { moon.shadow.map.dispose(); moon.shadow.map = null; }
@@ -1092,7 +1108,11 @@ function setupInput() {
   document.querySelector("#start-button").addEventListener("click", startGame);
   document.querySelector("#retry-button").addEventListener("click", retryLoop);
   document.querySelector("#replay-button").addEventListener("click", startGame);
-  qualityButton.addEventListener("click", () => { qualityHigh = !qualityHigh; applyQuality(); });
+  qualityButton.addEventListener("click", () => {
+    qualityHigh = !qualityHigh;
+    try { localStorage.setItem(QUALITY_STORAGE_KEY, qualityHigh ? "high" : "low"); } catch (error) { /* ignore */ }
+    applyQuality();
+  });
   soundButton.addEventListener("click", () => {
     audioMuted = !audioMuted;
     soundButton.textContent = audioMuted ? "SOUND OFF" : "SOUND ON";
@@ -1152,6 +1172,7 @@ function resize() {
   camera.updateProjectionMatrix();
   renderer.setSize(width, height, false);
   composer.setSize(width, height);
+  if (isPhone && qualityHigh) bloomPass.setSize(Math.ceil(width / 2), Math.ceil(height / 2));
 }
 
 function renderLoop(now) {
@@ -1192,7 +1213,7 @@ function init() {
   addSnowDots();
   createFootprints();
   setupInput();
-  resize();
+  applyQuality();
   window.addEventListener("resize", resize);
   window.addEventListener("orientationchange", () => setTimeout(resize, 100));
   requestAnimationFrame((time) => {
