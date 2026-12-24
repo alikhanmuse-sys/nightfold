@@ -17,7 +17,9 @@ const PLAYER_START = new THREE.Vector2(-11.2, 0);
 const PLAYER_RADIUS = 0.34;
 const VISION_RANGE = 7.0;
 const VISION_HALF_ANGLE = 0.48;
-const STORAGE_KEY = "nightfold.step1.hollowStreet";
+const STORAGE_KEYS = { 1: "nightfold.step1.hollowStreet", 2: "nightfold.step3.frozenHarbour" };
+let currentLevel = 1;
+function storageKey() { return STORAGE_KEYS[currentLevel]; }
 const GRACE_TICKS = STEP_HZ * 3;
 const WARNING_TICKS = Math.round(STEP_HZ * 0.7);
 
@@ -38,6 +40,7 @@ const warningFill = document.querySelector("#warning-fill");
 const caughtMessage = document.querySelector("#caught-message");
 const qualityButton = document.querySelector("#quality-button");
 const soundButton = document.querySelector("#sound-button");
+const levelNameEls = document.querySelectorAll(".level-name, .result-kicker");
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x0a1524);
@@ -150,12 +153,19 @@ let lastRunWasCaught = false;
 let warningTicks = 0;
 let warningEcho = null;
 
-const giftLocations = [
-  { x: -6.35, z: -4.55, label: "A" },
-  { x: -2.45, z: 4.55, label: "B" },
-  { x: 7.10, z: -4.55, label: "C" },
-];
-const platePosition = new THREE.Vector2(-0.35, 2.05);
+const LEVELS = {
+  1: { name: "HOLLOW STREET", gifts: [
+    { x: -6.35, z: -4.55, label: "A" }, { x: -2.45, z: 4.55, label: "B" }, { x: 7.10, z: -4.55, label: "C" },
+  ], plate: new THREE.Vector2(-0.35, 2.05) },
+  2: { name: "FROZEN HARBOUR", gifts: [
+    { x: -6.35, z: -4.55, label: "A" }, { x: 7.10, z: 4.55, label: "B" }, { x: 10.60, z: -4.55, label: "C" },
+  ], plate: new THREE.Vector2(-2.60, 2.05) },
+};
+let giftLocations = LEVELS[1].gifts;
+let platePosition = LEVELS[1].plate;
+let levelRoot = null;
+const iceTiles = [];
+let playerIceTile = null;
 const gateBounds = { minX: 1.30, maxX: 1.83, minZ: -4.62, maxZ: 4.62 };
 
 function addBox(parent, name, position, size, material, options = {}) {
@@ -186,7 +196,7 @@ function spillAlphaTexture() {
 function addHouse(x, z, width, depth, frontSide) {
   const root = new THREE.Group();
   root.position.set(x, 0, z);
-  scene.add(root);
+  levelRoot.add(root);
   houseRoots.push(root);
 
   const bodyHeight = 3.4;
@@ -230,20 +240,20 @@ function createStreet() {
   ground.rotation.x = -Math.PI / 2;
   ground.position.y = -0.09;
   ground.receiveShadow = true;
-  scene.add(ground);
+  levelRoot.add(ground);
 
   const road = new THREE.Mesh(new THREE.PlaneGeometry(29, 7.5), materials.road);
   road.rotation.x = -Math.PI / 2;
   road.position.y = -0.035;
   road.receiveShadow = true;
-  scene.add(road);
+  levelRoot.add(road);
 
   // Snowbanks edge the street and keep the playable route readable.
   for (const z of [-4.05, 4.05]) {
     const curb = new THREE.Mesh(new THREE.BoxGeometry(29, 0.18, 0.28), materials.roadEdge);
     curb.position.set(0, 0.04, z);
     curb.receiveShadow = true;
-    scene.add(curb);
+    levelRoot.add(curb);
   }
 
   // Grey-box houses: the narrow gaps create a single readable street.
@@ -260,7 +270,7 @@ function createStreet() {
   for (const [x, z, sx, sz] of [
     [0, -12.7, 29, 0.5], [0, 12.7, 29, 0.5], [-14.25, 0, 0.5, 25], [14.25, 0, 0.5, 25],
   ]) {
-    const boundary = addBox(scene, "boundary", [x, 0.7, z], [sx, 1.4, sz], materials.roof);
+    const boundary = addBox(levelRoot, "boundary", [x, 0.7, z], [sx, 1.4, sz], materials.roof);
     blockers.push(boundary);
     visionBlockers.push(boundary);
   }
@@ -272,7 +282,7 @@ function createStreet() {
 function createGate() {
   const gateRoot = new THREE.Group();
   gateRoot.position.set(1.56, 0, 0);
-  scene.add(gateRoot);
+  levelRoot.add(gateRoot);
   gateMesh = addBox(gateRoot, "street-gate", [0, 1.1, 0], [0.34, 2.2, 9.3], materials.gate);
   visionBlockers.push(gateMesh);
   addBox(gateRoot, "gate-post-left", [0, 1.15, -4.75], [0.48, 2.3, 0.42], materials.roof);
@@ -281,7 +291,7 @@ function createGate() {
   plateMesh = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.09, 1.35), materials.plate);
   plateMesh.position.set(platePosition.x, 0.035, platePosition.y);
   plateMesh.receiveShadow = true;
-  scene.add(plateMesh);
+  levelRoot.add(plateMesh);
 
   const plateMark = new THREE.Mesh(
     new THREE.RingGeometry(0.42, 0.55, 32),
@@ -289,11 +299,11 @@ function createGate() {
   );
   plateMark.rotation.x = -Math.PI / 2;
   plateMark.position.set(platePosition.x, 0.09, platePosition.y);
-  scene.add(plateMark);
+  levelRoot.add(plateMark);
 
   gateLight = new THREE.PointLight(0xd9a56b, 0, 4.5, 2);
   gateLight.position.set(1.56, 2.7, 0);
-  scene.add(gateLight);
+  levelRoot.add(gateLight);
 }
 
 function createGiftTargets() {
@@ -301,7 +311,7 @@ function createGiftTargets() {
     const loc = giftLocations[i];
     const root = new THREE.Group();
     root.position.set(loc.x, 0, loc.z);
-    scene.add(root);
+    levelRoot.add(root);
 
     const box = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.48, 0.58), materials.gift);
     box.position.y = 0.35;
@@ -324,6 +334,119 @@ function createGiftTargets() {
 
     giftTargets.push({ root, box, halo, delivered: false, x: loc.x, z: loc.z });
   }
+}
+
+function addCrate(x, z, size = 1.1) {
+  const crate = addBox(levelRoot, "crate", [x, size / 2, z], [size, size, size],
+    new THREE.MeshStandardMaterial({ color: 0x5d4a36, roughness: 0.95 }));
+  blockers.push(crate); visionBlockers.push(crate);
+  addBox(levelRoot, "crate-snow", [x, size + 0.07, z], [size + 0.14, 0.14, size + 0.14], materials.roof);
+}
+function addBoat(x, z, flip) {
+  const root = new THREE.Group(); root.position.set(x, 0, z); levelRoot.add(root);
+  const hullMat = new THREE.MeshStandardMaterial({ color: 0x2e4a5c, roughness: 0.85 });
+  const hull = addBox(root, "boat-hull", [0, 0.55, 0], [4.6, 1.1, 1.7], hullMat);
+  blockers.push(hull); visionBlockers.push(hull);
+  addBox(root, "boat-rim", [0, 1.18, 0], [4.8, 0.18, 1.9], materials.roof);
+  addBox(root, "boat-cabin", [-1.2 * flip, 1.75, 0], [1.3, 1.1, 1.2], materials.house);
+  addBox(root, "boat-window", [-1.2 * flip, 1.85, 0.62], [0.7, 0.5, 0.06], materials.window, { castShadow: false });
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 3.6, 6), materials.dark);
+  mast.position.set(0.9 * flip, 2.8, 0); mast.castShadow = true; root.add(mast);
+}
+function addLamp(x, z) {
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 2.6, 6), materials.dark);
+  pole.position.set(x, 1.3, z); pole.castShadow = true; levelRoot.add(pole);
+  const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.17, 10, 8),
+    new THREE.MeshBasicMaterial({ color: 0xffc27c }));
+  bulb.position.set(x, 2.7, z); levelRoot.add(bulb);
+  const spill = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 4.2),
+    new THREE.MeshBasicMaterial({ color: 0xff9a3c, alphaMap: spillAlphaTexture(), transparent: true, opacity: 0.15, blending: THREE.AdditiveBlending, depthWrite: false }));
+  spill.rotation.x = -Math.PI / 2; spill.position.set(x, 0.02, z); spill.renderOrder = 1; levelRoot.add(spill);
+}
+function crackLines(seed, count) {
+  const pts = []; let a = seed;
+  for (let i = 0; i < count; i++) {
+    a = (a * 9301 + 49297) % 233280; const r1 = a / 233280;
+    a = (a * 9301 + 49297) % 233280; const r2 = a / 233280;
+    const ang = r1 * Math.PI * 2, len = 0.25 + r2 * 0.5;
+    pts.push(0, 0, 0, Math.cos(ang) * len, 0, Math.sin(ang) * len);
+    pts.push(Math.cos(ang) * len, 0, Math.sin(ang) * len,
+      Math.cos(ang + 0.7) * (len + 0.22), 0, Math.sin(ang + 0.7) * (len + 0.22));
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
+  return g;
+}
+function createIce() {
+  // Frozen channel across the harbour; tiles crack after repeated entries.
+  for (let ix = 0; ix < 4; ix++) for (let iz = 0; iz < 8; iz++) {
+    const x = -0.6 + ix * 1.25, z = -4.375 + iz * 1.25;
+    const mat = new THREE.MeshStandardMaterial({ color: 0x9fc6d8, roughness: 0.35, metalness: 0.05, transparent: true, opacity: 0.92 });
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.07, 1.22), mat);
+    mesh.position.set(x, 0.0, z); mesh.receiveShadow = true; levelRoot.add(mesh);
+    const light = new THREE.LineSegments(crackLines(ix * 31 + iz * 7 + 3, 3),
+      new THREE.LineBasicMaterial({ color: 0xeaf6fb, transparent: true, opacity: 0.85 }));
+    light.position.set(x, 0.05, z); light.visible = false; levelRoot.add(light);
+    const deep = new THREE.LineSegments(crackLines(ix * 57 + iz * 13 + 11, 7),
+      new THREE.LineBasicMaterial({ color: 0x14303f, transparent: true, opacity: 0.95 }));
+    deep.position.set(x, 0.055, z); deep.visible = false; levelRoot.add(deep);
+    iceTiles.push({ x, z, half: 0.625, damage: 0, broken: false, mesh, mat, light, deep });
+  }
+}
+function iceTileAt(x, z) {
+  for (const t of iceTiles) if (Math.abs(x - t.x) <= t.half && Math.abs(z - t.z) <= t.half) return t;
+  return null;
+}
+function damageIce(tile) {
+  if (!tile || tile.broken) return;
+  tile.damage += 1;
+  if (tile.damage === 1) { tile.light.visible = true; tile.mat.color.setHex(0x7fa8c0); tile.light.scale.setScalar(1.35); }
+  if (tile.damage === 2) { tile.deep.visible = true; tile.mat.color.setHex(0x4f7d99); tile.deep.scale.setScalar(1.45); showToast("ICE CRACKING"); }
+  if (tile.damage >= 3) {
+    tile.broken = true; tile.mesh.visible = false; tile.light.visible = false; tile.deep.visible = false;
+    const hole = new THREE.Mesh(new THREE.PlaneGeometry(1.22, 1.22),
+      new THREE.MeshBasicMaterial({ color: 0x06121c }));
+    hole.rotation.x = -Math.PI / 2; hole.position.set(tile.x, 0.01, tile.z); levelRoot.add(hole);
+    showToast("ICE BROKE");
+  }
+}
+function resetIce() {
+  for (const t of iceTiles) {
+    t.damage = 0; t.broken = false; t.mesh.visible = true;
+    t.light.visible = false; t.deep.visible = false; t.mat.color.setHex(0x9fc6d8);
+  }
+  playerIceTile = null;
+  for (const e of echoes) e.iceTile = null;
+}
+function createHarbour() {
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(34, 28), materials.snow);
+  ground.rotation.x = -Math.PI / 2; ground.position.y = -0.09; ground.receiveShadow = true; levelRoot.add(ground);
+  const dock = new THREE.Mesh(new THREE.PlaneGeometry(29, 7.5),
+    new THREE.MeshStandardMaterial({ color: 0x4a4238, roughness: 1 }));
+  dock.rotation.x = -Math.PI / 2; dock.position.y = -0.035; dock.receiveShadow = true; levelRoot.add(dock);
+  addHouse(-8.6, -7.15, 4.1, 4.2, "north"); addHouse(-2.8, -7.2, 4.0, 4.0, "north");
+  addHouse(4.1, -7.25, 4.4, 4.1, "north"); addHouse(10.0, -7.0, 3.8, 4.3, "north");
+  addHouse(-8.4, 7.2, 4.1, 4.1, "south"); addHouse(-2.7, 7.25, 4.2, 4.0, "south");
+  addHouse(4.3, 7.15, 4.4, 4.2, "south"); addHouse(10.0, 7.1, 3.8, 4.2, "south");
+  for (const [x, z, sx, sz] of [[0,-12.7,29,0.5],[0,12.7,29,0.5],[-14.25,0,0.5,25],[14.25,0,0.5,25]]) {
+    const b = addBox(levelRoot, "boundary", [x, 0.7, z], [sx, 1.4, sz], materials.roof);
+    blockers.push(b); visionBlockers.push(b);
+  }
+  createIce();
+  addBoat(-6.5, -2.6, 1); addBoat(8.6, 2.4, -1);
+  addCrate(-4.6, 3.4); addCrate(-4.6, 2.2, 0.9); addCrate(5.6, -3.2); addCrate(11.8, 3.6);
+  addLamp(-9.5, -3.6); addLamp(-2.6, -3.6); addLamp(6.2, 3.8); addLamp(12.2, -3.6);
+  createGate(); createGiftTargets();
+}
+function buildLevel(level) {
+  currentLevel = level;
+  giftLocations = LEVELS[level].gifts; platePosition = LEVELS[level].plate;
+  if (levelRoot) scene.remove(levelRoot);
+  blockers.length = 0; visionBlockers.length = 0; houseRoots.length = 0;
+  giftTargets.length = 0; iceTiles.length = 0; playerIceTile = null;
+  levelRoot = new THREE.Group(); scene.add(levelRoot);
+  if (level === 2) createHarbour(); else createStreet();
+  levelNameEls.forEach((el) => { el.textContent = LEVELS[level].name; });
 }
 
 function createCharacter({ isEcho = false } = {}) {
@@ -481,6 +604,10 @@ function canOccupy(x, z) {
     if (circleIntersectsRect(x, z, PLAYER_RADIUS, rect)) return false;
   }
   if (!gateOpen && circleIntersectsRect(x, z, PLAYER_RADIUS, gateBounds)) return false;
+  for (const t of iceTiles) {
+    if (t.broken && circleIntersectsRect(x, z, PLAYER_RADIUS,
+      { minX: t.x - t.half, maxX: t.x + t.half, minZ: t.z - t.half, maxZ: t.z + t.half })) return false;
+  }
   return true;
 }
 
@@ -669,12 +796,15 @@ function rewindLoop() {
   warningTicks = 0;
   warningEcho = null;
   updateWarningMeter();
+  playerIceTile = null;
+  for (const e of echoes) e.iceTile = null;
   updateEchoesForTick(0);
   showToast("TIME REWINDS · 3S GRACE");
   updateHud();
 }
 
 function resetLevel() {
+  resetIce();
   clearFootprints();
   for (const echo of echoes) scene.remove(echo.model);
   echoes.length = 0;
@@ -704,6 +834,7 @@ function resetLevel() {
 function failRun(seeingEcho) {
   gameState = "caught";
   lastRunWasCaught = true;
+  document.querySelector("#caught-heading").textContent = "CAUGHT";
   const index = echoes.indexOf(seeingEcho);
   caughtMessage.textContent = index >= 0
     ? `Echo ${index + 1} saw you. Its lantern cone is marked red.`
@@ -717,7 +848,16 @@ function failRun(seeingEcho) {
   caughtScreen.hidden = false;
 }
 
+function failIce() {
+  gameState = "caught"; lastRunWasCaught = true;
+  document.querySelector("#caught-heading").textContent = "THROUGH THE ICE";
+  caughtMessage.textContent = "The ice broke under you. Watch the cracks and spread your crossings.";
+  persistProgress();
+  hud.hidden = true; playHint.hidden = true; touchUI.hidden = true;
+  caughtScreen.hidden = false;
+}
 function retryLoop() {
+  resetIce();
   activeTape = [];
   loopTick = 0;
   gateOpenUntil = 0;
@@ -747,15 +887,16 @@ function completeLevel() {
   playHint.hidden = true;
   touchUI.hidden = true;
   clearScreen.hidden = false;
+  document.querySelector("#next-level-button").hidden = currentLevel !== 1;
   try {
-    const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
+    const stored = JSON.parse(localStorage.getItem(storageKey()) || "{}");
     stored.completed = true;
     stored.inProgress = false;
     stored.echoes = echoes.length;
     delete stored.echoTapes;
     delete stored.delivered;
     stored.completedAt = new Date().toISOString();
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(stored));
+    localStorage.setItem(storageKey(), JSON.stringify(stored));
   } catch (error) {
     console.warn("Could not save NIGHTFOLD progress:", error);
   }
@@ -763,7 +904,7 @@ function completeLevel() {
 
 function persistProgress() {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+    localStorage.setItem(storageKey(), JSON.stringify({
       inProgress: true,
       delivered,
       echoTapes: echoes.map((echo) => echo.tape),
@@ -775,7 +916,7 @@ function persistProgress() {
 
 function restoreProgress() {
   try {
-    const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
+    const stored = JSON.parse(localStorage.getItem(storageKey()) || "null");
     if (!stored || stored.inProgress !== true) return;
     delivered = THREE.MathUtils.clamp(Number(stored.delivered) || 0, 0, giftTargets.length);
     for (let i = 0; i < delivered; i++) {
@@ -794,8 +935,9 @@ function restoreProgress() {
   }
 }
 
-function startGame() {
+function startGame(level = currentLevel) {
   initAudio();
+  buildLevel(level);
   resetLevel();
   restoreProgress();
   persistProgress();
@@ -822,6 +964,17 @@ function fixedUpdate() {
   updateGate(loopTick);
   movePlayer(FIXED_DT);
   updateGate(loopTick);
+  if (currentLevel === 2) {
+    const pt = iceTileAt(player.x, player.z);
+    if (pt !== playerIceTile) { if (pt) damageIce(pt); playerIceTile = pt; }
+    for (const echo of echoes) {
+      if (!echo.state) continue;
+      const et = iceTileAt(echo.state.x, echo.state.z);
+      if (et !== echo.iceTile) { if (et) damageIce(et); echo.iceTile = et; }
+    }
+    const under = iceTileAt(player.x, player.z);
+    if (under && under.broken) { failIce(); return; }
+  }
 
   if (checkDetection()) return;
 
@@ -1099,15 +1252,17 @@ function setupInput() {
     keys.add(event.code);
     if (event.code === "KeyE" && gameState === "playing" && !event.repeat) deliverGift();
     if (event.code === "KeyR" && gameState === "caught") retryLoop();
-    if (event.code === "KeyR" && gameState === "clear") startGame();
-    if (event.code === "Enter" && gameState === "title") startGame();
+    if (event.code === "KeyR" && gameState === "clear") startGame(currentLevel);
+    if (event.code === "Enter" && gameState === "title") startGame(1);
   });
   window.addEventListener("keyup", (event) => keys.delete(event.code));
   window.addEventListener("blur", () => keys.clear());
 
-  document.querySelector("#start-button").addEventListener("click", startGame);
+  document.querySelector("#start-button").addEventListener("click", () => startGame(1));
+  document.querySelector("#level2-button").addEventListener("click", () => startGame(2));
+  document.querySelector("#next-level-button").addEventListener("click", () => startGame(2));
   document.querySelector("#retry-button").addEventListener("click", retryLoop);
-  document.querySelector("#replay-button").addEventListener("click", startGame);
+  document.querySelector("#replay-button").addEventListener("click", () => startGame(currentLevel));
   qualityButton.addEventListener("click", () => {
     qualityHigh = !qualityHigh;
     try { localStorage.setItem(QUALITY_STORAGE_KEY, qualityHigh ? "high" : "low"); } catch (error) { /* ignore */ }
@@ -1208,7 +1363,7 @@ function renderLoop(now) {
 }
 
 function init() {
-  createStreet();
+  buildLevel(1);
   createPlayer();
   addSnowDots();
   createFootprints();

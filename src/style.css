@@ -326,3 +326,6 @@ h1 {
 @media (pointer: coarse), (max-width: 760px) {
   .corner-controls { bottom: auto; top: max(52px, env(safe-area-inset-top)); right: 12px; }
 }
+
+.level2-button{margin-top:14px}
+#next-level-button{margin-bottom:14px}
