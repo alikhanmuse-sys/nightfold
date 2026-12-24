@@ -1,4 +1,4 @@
-# NIGHTFOLD — Step 1: Hollow Street
+# NIGHTFOLD — Hollow Street (Step 2: Atmosphere)
 
 A browser-based 3D stealth-puzzle prototype built with JavaScript and Three.js. This first build contains the grey-box street, one 75-second time loop, deterministic echo recordings, lantern-cone detection, a pressure plate/gate, and three gift drop points.
 
@@ -47,3 +47,25 @@ The street, houses, courier, gifts, gate, plate, snow points, and echo visuals a
 ## Performance notes
 
 The renderer caps device pixel ratio at 1.7 and uses a 1,024-square directional shadow map. If performance is poor on a low-end device, disable hardware-heavy browser tabs and test in a current Chrome, Edge, or Firefox build. A user-facing quality toggle is planned for the later polish step.
+
+## Step 2: atmosphere
+
+Step 2 changes presentation only. Movement, the 75-second loop, 3-second
+grace, 0.7-second warning meter, lantern detection and the level layout are
+unchanged from Step 1.
+
+- Moonlit blue night, warm emissive windows with light spill, soft shadows,
+  light fog and gentle bloom (UnrealBloomPass).
+- Snow-covered ground, road and roofs use CC0 PBR textures from Poly Haven
+  (Snow 01 / Snow 02, 1K diffuse/normal/roughness in `assets/textures/`).
+  See `CREDITS.md`.
+- Falling snow, and footprints that stay behind the courier. Running leaves
+  bigger, darker prints.
+- Procedural WebAudio sound (no audio files): wind, snow-crunch footsteps,
+  a distant bell, and a music box that adds one layer per echo. Sound starts
+  after BEGIN NIGHT and can be muted with the SOUND toggle.
+- Buildings fade when they hide the courier, an echo, the pressure plate or
+  a gift. The whole level fits on screen at any aspect ratio, and the
+  courier has a faint pale outline plus a warm ground ring.
+- QUALITY HIGH/LOW toggle: LOW turns bloom off, lowers pixel ratio, halves
+  shadow resolution and reduces snowfall, for a steady 60 fps on weaker GPUs.

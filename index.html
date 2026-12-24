@@ -12,7 +12,8 @@
   <script type="importmap">
     {
       "imports": {
-        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
       }
     }
   </script>
@@ -31,6 +32,11 @@
         <span class="gift-pip"></span><span class="gift-pip"></span><span class="gift-pip"></span>
       </div>
     </header>
+
+    <div class="corner-controls">
+      <button class="corner-button" id="quality-button" type="button">QUALITY HIGH</button>
+      <button class="corner-button" id="sound-button" type="button">SOUND ON</button>
+    </div>
 
     <div class="play-hint" id="play-hint" hidden>WASD MOVE · SHIFT RUN · E DELIVER</div>
 
