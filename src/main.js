@@ -17,7 +17,7 @@ const PLAYER_START = new THREE.Vector2(-11.2, 0);
 const PLAYER_RADIUS = 0.34;
 const VISION_RANGE = 7.0;
 const VISION_HALF_ANGLE = 0.48;
-const STORAGE_KEYS = { 1: "nightfold.step1.hollowStreet", 2: "nightfold.step3.frozenHarbour", 3: "nightfold.level3.blackout" };
+const STORAGE_KEYS = { 1: "nightfold.step1.hollowStreet", 2: "nightfold.step3.frozenHarbour", 3: "nightfold.level3.blackout", 4: "nightfold.level4.clocktower" };
 const BLACKOUT_LAMP_RANGE = 10.5;
 const BLACKOUT_DARK_RANGE = 4.8;
 let currentLevel = 1;
@@ -165,6 +165,9 @@ const LEVELS = {
   ], plate: new THREE.Vector2(-2.60, 2.05) },
   3: { name: "BLACKOUT", gifts: [
     { x: -6.35, z: -4.55, label: "A" }, { x: 7.10, z: 4.55, label: "B" }, { x: 10.60, z: -4.55, label: "C" },
+  ], plate: new THREE.Vector2(-0.35, 2.05) },
+  4: { name: "CLOCKTOWER", gifts: [
+    { x: -6.35, z: -4.55, label: "A" }, { x: -2.45, z: 4.55, label: "B" }, { x: 7.10, z: -4.55, label: "C" },
   ], plate: new THREE.Vector2(-0.35, 2.05) },
 };
 let giftLocations = LEVELS[1].gifts;
@@ -471,6 +474,43 @@ function createBlackout() {
   }
 }
 
+let clockMinuteHand = null;
+function createClocktower() {
+  createStreet();
+  // The tower stands behind the north houses; its minute hand runs backwards.
+  const towerMat = new THREE.MeshStandardMaterial({ color: 0x2b3644, roughness: 0.9 });
+  const tower = addBox(levelRoot, "clocktower", [0.6, 4.6, -10.6], [2.6, 9.2, 2.6], towerMat);
+  visionBlockers.push(tower);
+  addBox(levelRoot, "clocktower-roof", [0.6, 9.55, -10.6], [3.1, 0.7, 3.1], materials.roof);
+  const face = new THREE.Mesh(
+    new THREE.CircleGeometry(1.05, 36),
+    new THREE.MeshBasicMaterial({ color: 0xe8dcc0 })
+  );
+  face.position.set(0.6, 7.6, -9.28);
+  levelRoot.add(face);
+  const rim = new THREE.Mesh(
+    new THREE.RingGeometry(1.05, 1.18, 36),
+    new THREE.MeshBasicMaterial({ color: 0xc59a6c, side: THREE.DoubleSide })
+  );
+  rim.position.copy(face.position);
+  levelRoot.add(rim);
+  clockMinuteHand = new THREE.Mesh(
+    new THREE.BoxGeometry(0.09, 0.92, 0.03),
+    new THREE.MeshBasicMaterial({ color: 0x2b3644 })
+  );
+  clockMinuteHand.geometry.translate(0, 0.4, 0);
+  clockMinuteHand.position.set(0.6, 7.6, -9.24);
+  levelRoot.add(clockMinuteHand);
+  const hourHand = new THREE.Mesh(
+    new THREE.BoxGeometry(0.13, 0.6, 0.03),
+    new THREE.MeshBasicMaterial({ color: 0x2b3644 })
+  );
+  hourHand.geometry.translate(0, 0.24, 0);
+  hourHand.position.set(0.6, 7.6, -9.24);
+  hourHand.rotation.z = -2.1;
+  levelRoot.add(hourHand);
+}
+
 function applyLevelLighting(level) {
   const blackout = level === 3;
   scene.background.setHex(blackout ? 0x02070d : 0x0a1524);
@@ -525,12 +565,12 @@ function buildLevel(level) {
   blockers.length = 0; visionBlockers.length = 0; houseRoots.length = 0;
   giftTargets.length = 0; iceTiles.length = 0; playerIceTile = null;
   levelRoot = new THREE.Group(); scene.add(levelRoot);
-  if (level === 2) createHarbour(); else if (level === 3) createBlackout(); else createStreet();
+  if (level === 2) createHarbour(); else if (level === 3) createBlackout(); else if (level === 4) createClocktower(); else createStreet();
   applyLevelLighting(level);
   levelNameEls.forEach((el) => { el.textContent = LEVELS[level].name; });
 }
 
-function createCharacter({ isEcho = false } = {}) {
+function createCharacter({ isEcho = false, reverse = false } = {}) {
   const group = new THREE.Group();
   const bodyMat = isEcho
     ? new THREE.MeshStandardMaterial({ color: 0x9ab7c6, transparent: true, opacity: 0.42, roughness: 0.9, emissive: 0x335a70, emissiveIntensity: 0.28 })
@@ -613,13 +653,25 @@ function createCharacter({ isEcho = false } = {}) {
     group.add(vision);
     group.userData.vision = vision;
     const ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.22, 0.38, 20),
+      reverse ? new THREE.RingGeometry(0.24, 0.42, 3) : new THREE.RingGeometry(0.22, 0.38, 20),
       new THREE.MeshBasicMaterial({ color: 0xd8eaf0, transparent: true, opacity: 0.35, side: THREE.DoubleSide })
     );
     ring.rotation.x = -Math.PI / 2;
     ring.position.y = 0.055;
     group.add(ring);
     group.userData.ring = ring;
+    if (reverse) {
+      // Shape, not colour: a downward triangle over the head marks a reverse echo
+      // before the loop starts, and its triangular ground ring matches.
+      const marker = new THREE.Mesh(
+        new THREE.ConeGeometry(0.36, 0.62, 3),
+        new THREE.MeshBasicMaterial({ color: 0xffc98a })
+      );
+      marker.rotation.x = Math.PI;
+      marker.position.y = 2.3;
+      group.add(marker);
+      group.userData.reverseMarker = marker;
+    }
     group.userData.lamp = lamp;
     group.userData.lampGlow = lampGlow;
   }
@@ -654,7 +706,7 @@ function updateVisionCone(echo) {
   scene.updateMatrixWorld(true);
   for (let i = 0; i <= segments; i++) {
     const a = -VISION_HALF_ANGLE + (2 * VISION_HALF_ANGLE * i) / segments;
-    const worldAngle = echo.state.yaw + a;
+    const worldAngle = (echo.yaw ?? echo.state.yaw) + a;
     tempVecA.set(echo.state.x, 1.0, echo.state.z);
     tempVecB.set(Math.cos(worldAngle), 0, Math.sin(worldAngle));
     raycaster.set(tempVecA, tempVecB);
@@ -735,13 +787,21 @@ function movePlayer(dt) {
 
 function updateEchoesForTick(tick) {
   for (const echo of echoes) {
-    const state = echo.tape[Math.min(tick, echo.tape.length - 1)];
+    // Reverse echoes (Clocktower, every second echo) replay the tape backwards:
+    // position and lamp state come from the mirrored tick, facing flips so the
+    // cone points along its reverse-time heading. Plate and ice stay purely
+    // position-based, so a reverse echo presses/damages exactly where it stands.
+    const index = echo.reverse
+      ? Math.max(0, echo.tape.length - 1 - tick)
+      : Math.min(tick, echo.tape.length - 1);
+    const state = echo.tape[index];
     if (!state) {
       echo.model.visible = false;
       continue;
     }
     echo.model.visible = true;
     echo.state = state;
+    echo.yaw = echo.reverse ? state.yaw + Math.PI : state.yaw;
     if (currentLevel === 3) {
       const echoLampOn = state.lamp !== 0;
       const echoLamp = echo.model.userData.lamp;
@@ -749,7 +809,7 @@ function updateEchoesForTick(tick) {
       if (echoLamp) echoLamp.material.color.setHex(echoLampOn ? 0xffc27c : 0x2a333b);
       if (echoGlow) echoGlow.intensity = echoLampOn ? 0.45 : 0;
     }
-    setCharacterPose(echo.model, state.x, state.z, state.yaw);
+    setCharacterPose(echo.model, state.x, state.z, echo.yaw);
     updateVisionCone(echo);
   }
 }
@@ -792,8 +852,9 @@ function echoSeesPlayer(echo) {
   const dz = player.z - state.z;
   const distance = Math.hypot(dx, dz);
   if (distance < 0.55 || distance > currentVisionRange()) return false;
-  const forwardX = Math.cos(state.yaw);
-  const forwardZ = Math.sin(state.yaw);
+  const yaw = echo.yaw ?? state.yaw;
+  const forwardX = Math.cos(yaw);
+  const forwardZ = Math.sin(yaw);
   const dot = (dx / distance) * forwardX + (dz / distance) * forwardZ;
   if (dot < Math.cos(VISION_HALF_ANGLE)) return false;
   return hasLineOfSight(state.x, state.z, player.x, player.z);
@@ -878,10 +939,12 @@ function showToast(message) {
   toastTimer = 1.1;
 }
 
-function addEcho(tape) {
-  const model = createCharacter({ isEcho: true });
+function addEcho(tape, reverse = null) {
+  const isReverse = reverse !== null ? reverse : (currentLevel === 4 && echoes.length % 2 === 1);
+  const model = createCharacter({ isEcho: true, reverse: isReverse });
   model.visible = true;
-  echoes.push({ tape, model, state: null });
+  echoes.push({ tape, model, state: null, reverse: isReverse, yaw: 0 });
+  if (isReverse) showToast("REVERSE ECHO · TRIANGLE MARKER");
   echoCountReadout.textContent = String(echoes.length);
 }
 
@@ -995,8 +1058,8 @@ function completeLevel() {
   touchUI.hidden = true;
   clearScreen.hidden = false;
   const nextButton = document.querySelector("#next-level-button");
-  nextButton.hidden = currentLevel >= 3;
-  nextButton.textContent = currentLevel === 1 ? "NEXT · FROZEN HARBOUR" : "NEXT · BLACKOUT";
+  nextButton.hidden = currentLevel >= 4;
+  nextButton.textContent = currentLevel === 1 ? "NEXT · FROZEN HARBOUR" : currentLevel === 2 ? "NEXT · BLACKOUT" : "NEXT · CLOCKTOWER";
   try {
     const stored = JSON.parse(localStorage.getItem(storageKey()) || "{}");
     stored.completed = true;
@@ -1017,6 +1080,7 @@ function persistProgress() {
       inProgress: true,
       delivered,
       echoTapes: echoes.map((echo) => echo.tape),
+      echoReverse: echoes.map((echo) => echo.reverse ? 1 : 0),
     }));
   } catch (error) {
     console.warn("Could not save NIGHTFOLD progress:", error);
@@ -1033,9 +1097,11 @@ function restoreProgress() {
       giftTargets[i].root.visible = false;
     }
     if (Array.isArray(stored.echoTapes)) {
-      for (const tape of stored.echoTapes) {
-        if (Array.isArray(tape) && tape.length === LOOP_TICKS) addEcho(tape);
-      }
+      stored.echoTapes.forEach((tape, i) => {
+        if (Array.isArray(tape) && tape.length === LOOP_TICKS) {
+          addEcho(tape, Array.isArray(stored.echoReverse) ? stored.echoReverse[i] === 1 : null);
+        }
+      });
     }
     updateGiftHud();
     updateHud();
@@ -1058,7 +1124,9 @@ function startGame(level = currentLevel) {
   playHint.hidden = false;
   playHint.textContent = level === 3
     ? "WASD MOVE · SHIFT RUN · E DELIVER · F LAMP"
-    : "WASD MOVE · SHIFT RUN · E DELIVER";
+    : level === 4
+      ? "WASD MOVE · SHIFT RUN · E DELIVER · TRIANGLE = REVERSE ECHO"
+      : "WASD MOVE · SHIFT RUN · E DELIVER";
   touchUI.hidden = false;
   previousTime = performance.now();
 }
@@ -1375,7 +1443,8 @@ function setupInput() {
   document.querySelector("#start-button").addEventListener("click", () => startGame(1));
   document.querySelector("#level2-button").addEventListener("click", () => startGame(2));
   document.querySelector("#level3-button").addEventListener("click", () => startGame(3));
-  document.querySelector("#next-level-button").addEventListener("click", () => startGame(Math.min(3, currentLevel + 1)));
+  document.querySelector("#level4-button").addEventListener("click", () => startGame(4));
+  document.querySelector("#next-level-button").addEventListener("click", () => startGame(Math.min(4, currentLevel + 1)));
   document.querySelector("#retry-button").addEventListener("click", retryLoop);
   document.querySelector("#replay-button").addEventListener("click", () => startGame(currentLevel));
   qualityButton.addEventListener("click", () => {
@@ -1475,6 +1544,9 @@ function renderLoop(now) {
   const pulse = 1 + Math.sin(now * 0.0026) * 0.045;
   for (const target of giftTargets) {
     if (!target.delivered) target.halo.scale.setScalar(pulse);
+  }
+  if (clockMinuteHand && currentLevel === 4) {
+    clockMinuteHand.rotation.z = (loopTick / LOOP_TICKS) * Math.PI * 2;
   }
   updateSnow(frameDelta, now);
   updateBuildingFade(frameDelta);
