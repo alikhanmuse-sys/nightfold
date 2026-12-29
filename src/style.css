@@ -329,3 +329,6 @@ h1 {
 
 .level2-button{margin-top:14px}
 #next-level-button{margin-bottom:14px}
+
+.lamp-action{width:74px;font-size:10px;letter-spacing:.08em}
+.touch-actions{align-items:end}

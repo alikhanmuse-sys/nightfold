@@ -17,7 +17,9 @@ const PLAYER_START = new THREE.Vector2(-11.2, 0);
 const PLAYER_RADIUS = 0.34;
 const VISION_RANGE = 7.0;
 const VISION_HALF_ANGLE = 0.48;
-const STORAGE_KEYS = { 1: "nightfold.step1.hollowStreet", 2: "nightfold.step3.frozenHarbour" };
+const STORAGE_KEYS = { 1: "nightfold.step1.hollowStreet", 2: "nightfold.step3.frozenHarbour", 3: "nightfold.level3.blackout" };
+const BLACKOUT_LAMP_RANGE = 10.5;
+const BLACKOUT_DARK_RANGE = 4.8;
 let currentLevel = 1;
 function storageKey() { return STORAGE_KEYS[currentLevel]; }
 const GRACE_TICKS = STEP_HZ * 3;
@@ -152,6 +154,7 @@ let gateLight;
 let lastRunWasCaught = false;
 let warningTicks = 0;
 let warningEcho = null;
+let lampOn = true;
 
 const LEVELS = {
   1: { name: "HOLLOW STREET", gifts: [
@@ -160,6 +163,9 @@ const LEVELS = {
   2: { name: "FROZEN HARBOUR", gifts: [
     { x: -6.35, z: -4.55, label: "A" }, { x: 7.10, z: 4.55, label: "B" }, { x: 10.60, z: -4.55, label: "C" },
   ], plate: new THREE.Vector2(-2.60, 2.05) },
+  3: { name: "BLACKOUT", gifts: [
+    { x: -6.35, z: -4.55, label: "A" }, { x: 7.10, z: 4.55, label: "B" }, { x: 10.60, z: -4.55, label: "C" },
+  ], plate: new THREE.Vector2(-0.35, 2.05) },
 };
 let giftLocations = LEVELS[1].gifts;
 let platePosition = LEVELS[1].plate;
@@ -438,6 +444,77 @@ function createHarbour() {
   addLamp(-9.5, -3.6); addLamp(-2.6, -3.6); addLamp(6.2, 3.8); addLamp(12.2, -3.6);
   createGate(); createGiftTargets();
 }
+function createBlackout() {
+  createStreet();
+  // The street stays familiar, but every fixed light is out. Pale stones mark
+  // the safe route and only read clearly inside the player's lamp radius.
+  for (const root of houseRoots) {
+    const windowMat = root.userData.fadeMats[3];
+    windowMat.color.setHex(0x101820);
+    windowMat.emissive.setHex(0x000000);
+    windowMat.emissiveIntensity = 0;
+    if (root.userData.spill) root.userData.spill.visible = false;
+  }
+  const stoneMat = new THREE.MeshStandardMaterial({ color: 0xd8e6ee, roughness: 0.82 });
+  const stoneGeo = new THREE.CylinderGeometry(0.34, 0.4, 0.07, 7);
+  const route = [
+    [-11.2, 0], [-9.6, -1.2], [-7.9, -2.8], [-6.35, -4.55], [-4.8, -2.5],
+    [-3.2, -0.6], [-1.6, 1.0], [-0.35, 2.05], [0.55, 0.7], [2.6, -0.4],
+    [4.4, 1.2], [5.8, 3.0], [7.1, 4.55], [8.7, 2.6], [9.8, 0.4],
+    [10.6, -2.2], [10.6, -4.55],
+  ];
+  for (const [x, z] of route) {
+    const stone = new THREE.Mesh(stoneGeo, stoneMat);
+    stone.position.set(x, 0.035, z);
+    stone.receiveShadow = true;
+    levelRoot.add(stone);
+  }
+}
+
+function applyLevelLighting(level) {
+  const blackout = level === 3;
+  scene.background.setHex(blackout ? 0x02070d : 0x0a1524);
+  scene.fog.color.setHex(blackout ? 0x02070d : 0x101f33);
+  scene.fog.density = blackout ? 0.018 : 0.011;
+  hemi.intensity = blackout ? 0.16 : 1.25;
+  moon.intensity = blackout ? 0.22 : 2.3;
+  renderer.toneMappingExposure = blackout ? 0.92 : 1.05;
+  updatePlayerLamp();
+}
+
+function currentVisionRange() {
+  if (currentLevel !== 3) return VISION_RANGE;
+  return lampOn ? BLACKOUT_LAMP_RANGE : BLACKOUT_DARK_RANGE;
+}
+
+function updatePlayerLamp() {
+  if (!playerModel) return;
+  const lamp = playerModel.userData.lamp;
+  const glow = playerModel.userData.lampGlow;
+  const spill = playerModel.userData.lampSpill;
+  const blackout = currentLevel === 3;
+  const lit = !blackout || lampOn;
+  if (lamp) lamp.material.color.setHex(lit ? 0xffc27c : 0x2a333b);
+  if (glow) {
+    glow.intensity = blackout ? (lampOn ? 22 : 0) : 0.25;
+    glow.distance = blackout ? 10.5 : 1.0;
+    glow.decay = blackout ? 1.55 : 2;
+  }
+  if (spill) spill.visible = blackout && lampOn;
+  const button = document.querySelector("#touch-lamp");
+  if (button) {
+    button.setAttribute("aria-pressed", String(lampOn));
+    button.textContent = lampOn ? "LAMP ON" : "LAMP OFF";
+  }
+}
+
+function toggleLamp() {
+  if (currentLevel !== 3 || gameState !== "playing") return;
+  lampOn = !lampOn;
+  updatePlayerLamp();
+  showToast(lampOn ? "LAMP ON · ECHOES SEE FARTHER" : "LAMP OFF · ECHOES SEE LESS");
+}
+
 function buildLevel(level) {
   currentLevel = level;
   giftLocations = LEVELS[level].gifts; platePosition = LEVELS[level].plate;
@@ -445,7 +522,8 @@ function buildLevel(level) {
   blockers.length = 0; visionBlockers.length = 0; houseRoots.length = 0;
   giftTargets.length = 0; iceTiles.length = 0; playerIceTile = null;
   levelRoot = new THREE.Group(); scene.add(levelRoot);
-  if (level === 2) createHarbour(); else createStreet();
+  if (level === 2) createHarbour(); else if (level === 3) createBlackout(); else createStreet();
+  applyLevelLighting(level);
   levelNameEls.forEach((el) => { el.textContent = LEVELS[level].name; });
 }
 
@@ -507,6 +585,20 @@ function createCharacter({ isEcho = false } = {}) {
   const lampGlow = new THREE.PointLight(0xffb66c, isEcho ? 0.45 : 0.25, isEcho ? 2.0 : 1.0, 2);
   lampGlow.position.copy(lamp.position);
   group.add(lampGlow);
+  if (!isEcho) {
+    const lampSpill = new THREE.Mesh(
+      new THREE.CircleGeometry(4.6, 40),
+      new THREE.MeshBasicMaterial({ color: 0xff9a3c, alphaMap: spillAlphaTexture(), transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false })
+    );
+    lampSpill.rotation.x = -Math.PI / 2;
+    lampSpill.position.y = 0.025;
+    lampSpill.renderOrder = 1;
+    lampSpill.visible = false;
+    group.add(lampSpill);
+    group.userData.lamp = lamp;
+    group.userData.lampGlow = lampGlow;
+    group.userData.lampSpill = lampSpill;
+  }
 
   if (isEcho) {
     const vision = new THREE.Mesh(
@@ -561,9 +653,10 @@ function updateVisionCone(echo) {
     tempVecA.set(echo.state.x, 1.0, echo.state.z);
     tempVecB.set(Math.cos(worldAngle), 0, Math.sin(worldAngle));
     raycaster.set(tempVecA, tempVecB);
-    raycaster.far = VISION_RANGE;
+    const range = currentVisionRange();
+    raycaster.far = range;
     const hits = raycaster.intersectObjects(visionBlockers, false);
-    const dist = hits.length ? Math.max(0.15, hits[0].distance) : VISION_RANGE;
+    const dist = hits.length ? Math.max(0.15, hits[0].distance) : range;
     positions.push(Math.sin(a) * dist, 0, Math.cos(a) * dist);
   }
   for (let i = 1; i <= segments; i++) indices.push(0, i, i + 1);
@@ -686,7 +779,7 @@ function echoSeesPlayer(echo) {
   const dx = player.x - state.x;
   const dz = player.z - state.z;
   const distance = Math.hypot(dx, dz);
-  if (distance < 0.55 || distance > VISION_RANGE) return false;
+  if (distance < 0.55 || distance > currentVisionRange()) return false;
   const forwardX = Math.cos(state.yaw);
   const forwardZ = Math.sin(state.yaw);
   const dot = (dx / distance) * forwardX + (dz / distance) * forwardZ;
@@ -704,7 +797,7 @@ function updateWarningMeter() {
     const active = echo === warningEcho && warningTicks > 0;
     if (vision) {
       vision.material.color.setHex(active ? 0xff5a45 : 0xf0c58f);
-      vision.material.opacity = active ? 0.45 : 0.30;
+      vision.material.opacity = active ? 0.58 : (currentLevel === 3 ? 0.42 : 0.30);
     }
     if (ring) ring.material.color.setHex(active ? 0xff5a45 : 0xd8eaf0);
   }
@@ -804,6 +897,8 @@ function rewindLoop() {
 }
 
 function resetLevel() {
+  lampOn = true;
+  updatePlayerLamp();
   resetIce();
   clearFootprints();
   for (const echo of echoes) scene.remove(echo.model);
@@ -887,7 +982,9 @@ function completeLevel() {
   playHint.hidden = true;
   touchUI.hidden = true;
   clearScreen.hidden = false;
-  document.querySelector("#next-level-button").hidden = currentLevel !== 1;
+  const nextButton = document.querySelector("#next-level-button");
+  nextButton.hidden = currentLevel >= 3;
+  nextButton.textContent = currentLevel === 1 ? "NEXT · FROZEN HARBOUR" : "NEXT · BLACKOUT";
   try {
     const stored = JSON.parse(localStorage.getItem(storageKey()) || "{}");
     stored.completed = true;
@@ -947,6 +1044,9 @@ function startGame(level = currentLevel) {
   clearScreen.hidden = true;
   hud.hidden = false;
   playHint.hidden = false;
+  playHint.textContent = level === 3
+    ? "WASD MOVE · SHIFT RUN · E DELIVER · F LAMP"
+    : "WASD MOVE · SHIFT RUN · E DELIVER";
   touchUI.hidden = false;
   previousTime = performance.now();
 }
@@ -1113,7 +1213,7 @@ function updateBuildingFade(dt) {
       mat.opacity = opacity;
       mat.depthWrite = opacity > 0.92;
     }
-    if (root.userData.spill) root.userData.spill.material.opacity = 0.16 * opacity;
+    if (root.userData.spill && currentLevel !== 3) root.userData.spill.material.opacity = 0.16 * opacity;
   }
 }
 
@@ -1251,6 +1351,7 @@ function setupInput() {
     if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(event.code)) event.preventDefault();
     keys.add(event.code);
     if (event.code === "KeyE" && gameState === "playing" && !event.repeat) deliverGift();
+    if (event.code === "KeyF" && gameState === "playing" && !event.repeat) toggleLamp();
     if (event.code === "KeyR" && gameState === "caught") retryLoop();
     if (event.code === "KeyR" && gameState === "clear") startGame(currentLevel);
     if (event.code === "Enter" && gameState === "title") startGame(1);
@@ -1260,7 +1361,8 @@ function setupInput() {
 
   document.querySelector("#start-button").addEventListener("click", () => startGame(1));
   document.querySelector("#level2-button").addEventListener("click", () => startGame(2));
-  document.querySelector("#next-level-button").addEventListener("click", () => startGame(2));
+  document.querySelector("#level3-button").addEventListener("click", () => startGame(3));
+  document.querySelector("#next-level-button").addEventListener("click", () => startGame(Math.min(3, currentLevel + 1)));
   document.querySelector("#retry-button").addEventListener("click", retryLoop);
   document.querySelector("#replay-button").addEventListener("click", () => startGame(currentLevel));
   qualityButton.addEventListener("click", () => {
@@ -1294,6 +1396,10 @@ function setupInput() {
   document.querySelector("#touch-deliver").addEventListener("pointerdown", (event) => {
     event.preventDefault();
     if (gameState === "playing") deliverGift();
+  });
+  document.querySelector("#touch-lamp").addEventListener("pointerdown", (event) => {
+    event.preventDefault();
+    toggleLamp();
   });
 }
 
@@ -1365,6 +1471,7 @@ function renderLoop(now) {
 function init() {
   buildLevel(1);
   createPlayer();
+  updatePlayerLamp();
   addSnowDots();
   createFootprints();
   setupInput();
