@@ -455,7 +455,7 @@ function createBlackout() {
     windowMat.emissiveIntensity = 0;
     if (root.userData.spill) root.userData.spill.visible = false;
   }
-  const stoneMat = new THREE.MeshStandardMaterial({ color: 0xd8e6ee, roughness: 0.82 });
+  const stoneMat = new THREE.MeshStandardMaterial({ color: 0x93a9ba, roughness: 0.82 });
   const stoneGeo = new THREE.CylinderGeometry(0.34, 0.4, 0.07, 7);
   const route = [
     [-11.2, 0], [-9.6, -1.2], [-7.9, -2.8], [-6.35, -4.55], [-4.8, -2.5],
@@ -476,8 +476,8 @@ function applyLevelLighting(level) {
   scene.background.setHex(blackout ? 0x02070d : 0x0a1524);
   scene.fog.color.setHex(blackout ? 0x02070d : 0x101f33);
   scene.fog.density = blackout ? 0.018 : 0.011;
-  hemi.intensity = blackout ? 0.16 : 1.25;
-  moon.intensity = blackout ? 0.22 : 2.3;
+  hemi.intensity = blackout ? 0.1 : 1.25;
+  moon.intensity = blackout ? 0.12 : 2.3;
   renderer.toneMappingExposure = blackout ? 0.92 : 1.05;
   updatePlayerLamp();
 }
@@ -501,6 +501,9 @@ function updatePlayerLamp() {
     glow.decay = blackout ? 1.55 : 2;
   }
   if (spill) spill.visible = blackout && lampOn;
+  for (const target of giftTargets) {
+    if (target.halo) target.halo.material.opacity = blackout ? (lampOn ? 0.5 : 0.1) : 0.5;
+  }
   const button = document.querySelector("#touch-lamp");
   if (button) {
     button.setAttribute("aria-pressed", String(lampOn));
