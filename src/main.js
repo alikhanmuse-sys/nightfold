@@ -617,6 +617,8 @@ function createCharacter({ isEcho = false } = {}) {
     ring.position.y = 0.055;
     group.add(ring);
     group.userData.ring = ring;
+    group.userData.lamp = lamp;
+    group.userData.lampGlow = lampGlow;
   }
 
   scene.add(group);
@@ -737,6 +739,13 @@ function updateEchoesForTick(tick) {
     }
     echo.model.visible = true;
     echo.state = state;
+    if (currentLevel === 3) {
+      const echoLampOn = state.lamp !== 0;
+      const echoLamp = echo.model.userData.lamp;
+      const echoGlow = echo.model.userData.lampGlow;
+      if (echoLamp) echoLamp.material.color.setHex(echoLampOn ? 0xffc27c : 0x2a333b);
+      if (echoGlow) echoGlow.intensity = echoLampOn ? 0.45 : 0;
+    }
     setCharacterPose(echo.model, state.x, state.z, state.yaw);
     updateVisionCone(echo);
   }
@@ -1083,6 +1092,7 @@ function fixedUpdate() {
     z: player.z,
     yaw: player.yaw,
     running: player.running ? 1 : 0,
+    lamp: lampOn ? 1 : 0,
   });
 
   loopTick += 1;
