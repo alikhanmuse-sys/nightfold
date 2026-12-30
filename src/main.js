@@ -17,7 +17,7 @@ const PLAYER_START = new THREE.Vector2(-11.2, 0);
 const PLAYER_RADIUS = 0.34;
 const VISION_RANGE = 7.0;
 const VISION_HALF_ANGLE = 0.48;
-const STORAGE_KEYS = { 1: "nightfold.step1.hollowStreet", 2: "nightfold.step3.frozenHarbour", 3: "nightfold.level3.blackout", 4: "nightfold.level4.clocktower" };
+const STORAGE_KEYS = { 1: "nightfold.step1.hollowStreet", 2: "nightfold.level2.frozenHarbour.v2", 3: "nightfold.level3.blackout", 4: "nightfold.level4.clocktower" };
 const BLACKOUT_LAMP_RANGE = 10.5;
 const BLACKOUT_DARK_RANGE = 4.8;
 let currentLevel = 1;
@@ -160,9 +160,7 @@ const LEVELS = {
   1: { name: "HOLLOW STREET", gifts: [
     { x: -6.35, z: -4.55, label: "A" }, { x: -2.45, z: 4.55, label: "B" }, { x: 7.10, z: -4.55, label: "C" },
   ], plate: new THREE.Vector2(-0.35, 2.05) },
-  2: { name: "FROZEN HARBOUR", gifts: [
-    { x: -6.35, z: -4.55, label: "A" }, { x: 7.10, z: 4.55, label: "B" }, { x: 10.60, z: -4.55, label: "C" },
-  ], plate: new THREE.Vector2(-2.60, 2.05) },
+  2: { name: "FROZEN HARBOUR", gifts: [], plate: new THREE.Vector2(5.5, -6.0) },
   3: { name: "BLACKOUT", gifts: [
     { x: -6.35, z: -4.55, label: "A" }, { x: 7.10, z: 4.55, label: "B" }, { x: 10.60, z: -4.55, label: "C" },
   ], plate: new THREE.Vector2(-0.35, 2.05) },
@@ -175,7 +173,19 @@ let platePosition = LEVELS[1].plate;
 let levelRoot = null;
 const iceTiles = [];
 let playerIceTile = null;
-const gateBounds = { minX: 1.30, maxX: 1.83, minZ: -4.62, maxZ: 4.62 };
+const playerIceDamaged = new Set();
+let gateBounds = { minX: 1.30, maxX: 1.83, minZ: -4.62, maxZ: 4.62 };
+// Frozen Harbour (Level 2 rework): one heavy crate, two bridge plates.
+const HARBOUR = {
+  crateStart: { x: -8.0, z: 2.6 },
+  boat: { x: 10.2, z: 0 },
+  plates: [new THREE.Vector2(5.5, -6.0), new THREE.Vector2(5.5, 6.0)],
+};
+let carryingCrate = false;
+let crateMesh = null;
+let carriedCrateMesh = null;
+let bridgeMesh = null;
+let harbourPlateMeshes = [];
 
 function addBox(parent, name, position, size, material, options = {}) {
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(size[0], size[1], size[2]), material);
@@ -387,9 +397,9 @@ function crackLines(seed, count) {
   return g;
 }
 function createIce() {
-  // Frozen channel across the harbour; tiles crack after repeated entries.
-  for (let ix = 0; ix < 4; ix++) for (let iz = 0; iz < 8; iz++) {
-    const x = -0.6 + ix * 1.25, z = -4.375 + iz * 1.25;
+  // North ice floes: the long route across the channel. Two rows of floes.
+  for (let ix = 0; ix < 5; ix++) for (let iz = 0; iz < 2; iz++) {
+    const x = -2.5 + ix * 1.25, z = -6.8 + iz * 1.25;
     const mat = new THREE.MeshStandardMaterial({ color: 0x9fc6d8, roughness: 0.35, metalness: 0.05, transparent: true, opacity: 0.92 });
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.07, 1.22), mat);
     mesh.position.set(x, 0.0, z); mesh.receiveShadow = true; levelRoot.add(mesh);
@@ -406,10 +416,10 @@ function iceTileAt(x, z) {
   for (const t of iceTiles) if (Math.abs(x - t.x) <= t.half && Math.abs(z - t.z) <= t.half) return t;
   return null;
 }
-function damageIce(tile) {
+function damageIce(tile, amount = 1) {
   if (!tile || tile.broken) return;
-  tile.damage += 1;
-  if (tile.damage === 1) { tile.light.visible = true; tile.mat.color.setHex(0x7fa8c0); tile.light.scale.setScalar(1.35); }
+  tile.damage += amount;
+  if (tile.damage >= 1 && tile.damage < 3) { tile.light.visible = true; tile.mat.color.setHex(0x7fa8c0); tile.light.scale.setScalar(1.35); }
   if (tile.damage === 2) { tile.deep.visible = true; tile.mat.color.setHex(0x4f7d99); tile.deep.scale.setScalar(1.45); showToast("ICE CRACKING"); }
   if (tile.damage >= 3) {
     tile.broken = true; tile.mesh.visible = false; tile.light.visible = false; tile.deep.visible = false;
@@ -425,28 +435,127 @@ function resetIce() {
     t.light.visible = false; t.deep.visible = false; t.mat.color.setHex(0x9fc6d8);
   }
   playerIceTile = null;
-  for (const e of echoes) e.iceTile = null;
+  playerIceDamaged.clear();
+  for (const e of echoes) { e.iceTile = null; e.iceDamaged?.clear(); }
 }
+function addWaterBlocker(minX, maxX, minZ, maxZ) {
+  const mesh = new THREE.Mesh(
+    new THREE.BoxGeometry(maxX - minX, 1, maxZ - minZ),
+    new THREE.MeshBasicMaterial({ visible: false })
+  );
+  mesh.position.set((minX + maxX) / 2, 0.5, (minZ + maxZ) / 2);
+  levelRoot.add(mesh);
+  blockers.push(mesh);
+}
+
 function createHarbour() {
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(34, 28), materials.snow);
-  ground.rotation.x = -Math.PI / 2; ground.position.y = -0.09; ground.receiveShadow = true; levelRoot.add(ground);
-  const dock = new THREE.Mesh(new THREE.PlaneGeometry(29, 7.5),
-    new THREE.MeshStandardMaterial({ color: 0x4a4238, roughness: 1 }));
-  dock.rotation.x = -Math.PI / 2; dock.position.y = -0.035; dock.receiveShadow = true; levelRoot.add(dock);
-  addHouse(-8.6, -7.15, 4.1, 4.2, "north"); addHouse(-2.8, -7.2, 4.0, 4.0, "north");
-  addHouse(4.1, -7.25, 4.4, 4.1, "north"); addHouse(10.0, -7.0, 3.8, 4.3, "north");
-  addHouse(-8.4, 7.2, 4.1, 4.1, "south"); addHouse(-2.7, 7.25, 4.2, 4.0, "south");
-  addHouse(4.3, 7.15, 4.4, 4.2, "south"); addHouse(10.0, 7.1, 3.8, 4.2, "south");
+  // FROZEN HARBOUR rework: west dock, open-water channel, east dock.
+  // Nothing reused from the Hollow Street layout: no houses, no street gate,
+  // no gift doors. Goal: carry ONE heavy crate to the boat on the east dock.
+  // Two routes cross the channel: north ice floes (long; ice breaks under the
+  // crate) and a centre bridge that only stays down while BOTH east plates
+  // are held, so the carrier needs two earlier runs standing on them.
+  gateBounds = { minX: -3.1, maxX: 3.1, minZ: -1.35, maxZ: 1.35 };
+  const water = new THREE.Mesh(new THREE.PlaneGeometry(34, 28),
+    new THREE.MeshStandardMaterial({ color: 0x0d2436, roughness: 0.25, metalness: 0.1 }));
+  water.rotation.x = -Math.PI / 2; water.position.y = -0.16; water.receiveShadow = true; levelRoot.add(water);
+
+  const dockMat = new THREE.MeshStandardMaterial({ color: 0x4a4238, roughness: 1 });
+  const snowDockMat = materials.snow;
+  for (const [cx, w] of [[-8.6, 11.2], [8.6, 11.2]]) {
+    const dock = new THREE.Mesh(new THREE.BoxGeometry(w, 0.32, 23.6), dockMat);
+    dock.position.set(cx, -0.16, 0); dock.receiveShadow = true; levelRoot.add(dock);
+    const snowTop = new THREE.Mesh(new THREE.PlaneGeometry(w, 23.6), snowDockMat);
+    snowTop.rotation.x = -Math.PI / 2; snowTop.position.set(cx, 0.012, 0);
+    snowTop.receiveShadow = true; levelRoot.add(snowTop);
+    // Dock planks along the water edge.
+    for (let z = -11; z <= 11; z += 1.6) {
+      addBox(levelRoot, "dock-plank", [cx + (cx < 0 ? w / 2 - 0.35 : -w / 2 + 0.35), 0.05, z],
+        [0.7, 0.1, 1.45], new THREE.MeshStandardMaterial({ color: 0x5d4a36, roughness: 0.95 }),
+        { castShadow: false });
+    }
+  }
+  // Channel water blocks movement except at the north floes and the bridge.
+  addWaterBlocker(-3.1, 3.1, -11.8, -7.45);
+  addWaterBlocker(-3.1, 3.1, -4.9, -1.35);
+  addWaterBlocker(-3.1, 3.1, 1.35, 11.8);
+
   for (const [x, z, sx, sz] of [[0,-12.7,29,0.5],[0,12.7,29,0.5],[-14.25,0,0.5,25],[14.25,0,0.5,25]]) {
     const b = addBox(levelRoot, "boundary", [x, 0.7, z], [sx, 1.4, sz], materials.roof);
     blockers.push(b); visionBlockers.push(b);
   }
+
   createIce();
-  addBoat(-6.5, -2.6, 1); addBoat(8.6, 2.4, -1);
-  addCrate(-4.6, 3.4); addCrate(-4.6, 2.2, 0.9); addCrate(5.6, -3.2); addCrate(11.8, 3.6);
-  addLamp(-9.5, -3.6); addLamp(-2.6, -3.6); addLamp(6.2, 3.8); addLamp(12.2, -3.6);
-  createGate(); createGiftTargets();
+
+  // Centre bridge: planks sit raised (impassable) until both plates are held.
+  bridgeMesh = new THREE.Group();
+  bridgeMesh.position.set(0, 1.15, 0);
+  levelRoot.add(bridgeMesh);
+  const plankMat = new THREE.MeshStandardMaterial({ color: 0x6b543a, roughness: 0.95 });
+  for (let x = -2.9; x <= 2.9; x += 0.72) {
+    addBox(bridgeMesh, "bridge-plank", [x, 0, 0], [0.66, 0.12, 2.6], plankMat, { castShadow: false });
+  }
+  for (const z of [-1.28, 1.28]) {
+    addBox(bridgeMesh, "bridge-rail", [0, 0.32, z], [6.2, 0.1, 0.1], materials.dark, { castShadow: false });
+  }
+  for (const x of [-3.0, 3.0]) for (const z of [-1.45, 1.45]) {
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 2.4, 7), materials.dark);
+    post.position.set(x, 1.2, z); post.castShadow = true; levelRoot.add(post);
+    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.15, 10, 8),
+      new THREE.MeshBasicMaterial({ color: 0xffc27c }));
+    bulb.position.set(x, 2.5, z); levelRoot.add(bulb);
+  }
+
+  // Two bridge plates on the east dock, north and south.
+  harbourPlateMeshes = [];
+  for (const plate of HARBOUR.plates) {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.09, 1.35), materials.plate.clone());
+    mesh.position.set(plate.x, 0.05, plate.y);
+    mesh.receiveShadow = true;
+    levelRoot.add(mesh);
+    harbourPlateMeshes.push(mesh);
+    const mark = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.55, 32),
+      new THREE.MeshBasicMaterial({ color: 0xc59a6c, transparent: true, opacity: 0.8, side: THREE.DoubleSide }));
+    mark.rotation.x = -Math.PI / 2;
+    mark.position.set(plate.x, 0.11, plate.y);
+    levelRoot.add(mark);
+  }
+  // gateMesh/plateMesh/gateLight stand-ins so shared gate code stays safe.
+  gateMesh = bridgeMesh;
+  plateMesh = harbourPlateMeshes[0];
+  gateLight = new THREE.PointLight(0xd9a56b, 0, 6, 2);
+  gateLight.position.set(0, 2.7, 0);
+  levelRoot.add(gateLight);
+
+  // The heavy crate waits on the west dock; the boat waits east.
+  crateMesh = new THREE.Group();
+  crateMesh.position.set(HARBOUR.crateStart.x, 0, HARBOUR.crateStart.z);
+  levelRoot.add(crateMesh);
+  addBox(crateMesh, "heavy-crate", [0, 0.45, 0], [0.9, 0.9, 0.9],
+    new THREE.MeshStandardMaterial({ color: 0x7a5a34, roughness: 0.9 }));
+  addBox(crateMesh, "crate-strap-a", [0, 0.45, 0], [0.94, 0.16, 0.94], materials.dark, { castShadow: false });
+  addBox(crateMesh, "crate-snow", [0, 0.97, 0], [1.0, 0.14, 1.0], materials.roof);
+  const crateHalo = new THREE.Mesh(new THREE.TorusGeometry(0.72, 0.03, 6, 32),
+    new THREE.MeshBasicMaterial({ color: 0xe9bb7f, transparent: true, opacity: 0.65 }));
+  crateHalo.rotation.x = Math.PI / 2; crateHalo.position.y = 0.05;
+  crateMesh.add(crateHalo);
+
+  addBoat(HARBOUR.boat.x, HARBOUR.boat.z, -1);
+  const boatHalo = new THREE.Mesh(new THREE.TorusGeometry(1.05, 0.035, 6, 36),
+    new THREE.MeshBasicMaterial({ color: 0xe9bb7f, transparent: true, opacity: 0.6 }));
+  boatHalo.rotation.x = Math.PI / 2;
+  boatHalo.position.set(HARBOUR.boat.x - 3.1, 0.05, HARBOUR.boat.z);
+  levelRoot.add(boatHalo);
+
+  // Harbour dressing: warehouses west, crates and lamps on both docks.
+  addHouse(-11.5, -7.6, 4.2, 4.4, "north");
+  addHouse(-11.5, 7.6, 4.2, 4.4, "south");
+  addCrate(-5.2, -3.6); addCrate(-5.2, -2.4, 0.9); addCrate(6.8, 3.8);
+  addCrate(12.2, -4.2); addCrate(-12.4, 3.4, 0.9);
+  addLamp(-9.5, -3.6); addLamp(-4.2, 4.6); addLamp(4.4, -3.4);
+  addLamp(7.6, 5.2); addLamp(12.4, 3.6);
 }
+
 function createBlackout() {
   createStreet();
   // The street stays familiar, but every fixed light is out. Pale stones mark
@@ -560,6 +669,8 @@ function toggleLamp() {
 
 function buildLevel(level) {
   currentLevel = level;
+  gateBounds = { minX: 1.30, maxX: 1.83, minZ: -4.62, maxZ: 4.62 };
+  carryingCrate = false; crateMesh = null; bridgeMesh = null; harbourPlateMeshes = [];
   giftLocations = LEVELS[level].gifts; platePosition = LEVELS[level].plate;
   if (levelRoot) scene.remove(levelRoot);
   blockers.length = 0; visionBlockers.length = 0; houseRoots.length = 0;
@@ -597,6 +708,13 @@ function createCharacter({ isEcho = false, reverse = false } = {}) {
   face.position.set(0, 1.39, 0.22);
   group.add(face);
 
+  const carried = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.72, 0.72),
+    new THREE.MeshStandardMaterial({ color: 0x7a5a34, roughness: 0.9, transparent: isEcho, opacity: isEcho ? 0.55 : 1 }));
+  carried.position.set(0, 1.05, 0.52);
+  carried.castShadow = !isEcho;
+  carried.visible = false;
+  group.add(carried);
+  group.userData.carriedCrate = carried;
   if (!isEcho) {
     // Faint pale outline so the courier reads against dark houses and snow.
     const outlineMat = new THREE.MeshBasicMaterial({ color: 0xcfe4f2, transparent: true, opacity: 0.32, side: THREE.BackSide, depthWrite: false });
@@ -769,13 +887,13 @@ function movePlayer(dt) {
   let dx = Number(right) - Number(left);
   let dz = Number(down) - Number(up);
   const magnitude = Math.hypot(dx, dz);
-  player.running = keys.has("ShiftLeft") || keys.has("ShiftRight") || touchRunHeld;
+  player.running = (keys.has("ShiftLeft") || keys.has("ShiftRight") || touchRunHeld) && !carryingCrate;
 
   if (magnitude > 0) {
     dx /= magnitude;
     dz /= magnitude;
     player.yaw = Math.atan2(dz, dx);
-    const speed = player.running ? 5.15 : 3.15;
+    const speed = carryingCrate ? 2.05 : player.running ? 5.15 : 3.15;
     const nextX = player.x + dx * speed * dt;
     const nextZ = player.z + dz * speed * dt;
     if (canOccupy(nextX, player.z)) player.x = nextX;
@@ -810,6 +928,9 @@ function updateEchoesForTick(tick) {
       if (echoGlow) echoGlow.intensity = echoLampOn ? 0.45 : 0;
     }
     setCharacterPose(echo.model, state.x, state.z, echo.yaw);
+    if (echo.model.userData.carriedCrate) {
+      echo.model.userData.carriedCrate.visible = state.carrying === 1;
+    }
     updateVisionCone(echo);
   }
 }
@@ -820,7 +941,30 @@ function actorOnPlate(x, z) {
   return dx * dx + dz * dz < 0.84 * 0.84;
 }
 
+function harbourPlateHeld(index) {
+  const plate = HARBOUR.plates[index];
+  const near = (x, z) => {
+    const dx = x - plate.x, dz = z - plate.y;
+    return dx * dx + dz * dz < 0.84 * 0.84;
+  };
+  if (near(player.x, player.z)) return true;
+  return echoes.some((echo) => echo.state && near(echo.state.x, echo.state.z));
+}
+
 function updateGate(tick) {
+  if (currentLevel === 2) {
+    // The bridge only stays down while BOTH plates are held at once.
+    const held = [harbourPlateHeld(0), harbourPlateHeld(1)];
+    gateOpen = held[0] && held[1];
+    if (bridgeMesh) {
+      bridgeMesh.position.y = THREE.MathUtils.damp(bridgeMesh.position.y, gateOpen ? 0.06 : 1.15, 6, FIXED_DT);
+    }
+    harbourPlateMeshes.forEach((mesh, i) => {
+      mesh.material.emissiveIntensity = held[i] ? 0.9 : 0.24;
+    });
+    if (gateLight) gateLight.intensity = gateOpen ? 1.6 : 0;
+    return;
+  }
   let platePressed = actorOnPlate(player.x, player.z);
   for (const echo of echoes) {
     if (echo.state && actorOnPlate(echo.state.x, echo.state.z)) platePressed = true;
@@ -905,6 +1049,26 @@ function checkDetection() {
 }
 
 function deliverGift() {
+  if (currentLevel === 2) {
+    if (!carryingCrate) {
+      const d = Math.hypot(player.x - HARBOUR.crateStart.x, player.z - HARBOUR.crateStart.z);
+      if (d > 1.6) { showToast("FIND THE HEAVY CRATE"); return; }
+      carryingCrate = true;
+      if (crateMesh) crateMesh.visible = false;
+      if (playerModel?.userData.carriedCrate) playerModel.userData.carriedCrate.visible = true;
+      showToast("CRATE LIFTED · SLOW · ICE WILL BREAK");
+      return;
+    }
+    const dBoat = Math.hypot(player.x - (HARBOUR.boat.x - 3.1), player.z - HARBOUR.boat.z);
+    if (dBoat > 1.7) { showToast("TAKE THE CRATE TO THE BOAT"); return; }
+    carryingCrate = false;
+    if (playerModel?.userData.carriedCrate) playerModel.userData.carriedCrate.visible = false;
+    delivered = 1;
+    updateGiftHud();
+    showToast("CRATE ABOARD");
+    completeLevel();
+    return;
+  }
   let nearest = null;
   let nearestDistance = Infinity;
   for (const target of giftTargets) {
@@ -930,7 +1094,10 @@ function deliverGift() {
 
 function updateGiftHud() {
   const pips = giftReadout.querySelectorAll(".gift-pip");
-  pips.forEach((pip, index) => pip.classList.toggle("done", index < delivered));
+  pips.forEach((pip, index) => {
+    pip.style.display = currentLevel === 2 && index > 0 ? "none" : "";
+    pip.classList.toggle("done", index < delivered);
+  });
 }
 
 function showToast(message) {
@@ -943,9 +1110,15 @@ function addEcho(tape, reverse = null) {
   const isReverse = reverse !== null ? reverse : (currentLevel === 4 && echoes.length % 2 === 1);
   const model = createCharacter({ isEcho: true, reverse: isReverse });
   model.visible = true;
-  echoes.push({ tape, model, state: null, reverse: isReverse, yaw: 0 });
+  echoes.push({ tape, model, state: null, reverse: isReverse, yaw: 0, iceDamaged: new Set() });
   if (isReverse) showToast("REVERSE ECHO · TRIANGLE MARKER");
   echoCountReadout.textContent = String(echoes.length);
+}
+
+function resetCrate() {
+  carryingCrate = false;
+  if (crateMesh) crateMesh.visible = true;
+  if (playerModel?.userData.carriedCrate) playerModel.userData.carriedCrate.visible = false;
 }
 
 function rewindLoop() {
@@ -956,6 +1129,8 @@ function rewindLoop() {
   loopTick = 0;
   gateOpenUntil = 0;
   gateOpen = false;
+  resetCrate();
+  resetIce();
   player.x = PLAYER_START.x;
   player.z = PLAYER_START.y;
   player.yaw = 0;
@@ -974,6 +1149,7 @@ function rewindLoop() {
 function resetLevel() {
   lampOn = true;
   updatePlayerLamp();
+  resetCrate();
   resetIce();
   clearFootprints();
   for (const echo of echoes) scene.remove(echo.model);
@@ -1027,6 +1203,7 @@ function failIce() {
   caughtScreen.hidden = false;
 }
 function retryLoop() {
+  resetCrate();
   resetIce();
   activeTape = [];
   loopTick = 0;
@@ -1053,6 +1230,10 @@ function retryLoop() {
 
 function completeLevel() {
   gameState = "clear";
+  document.querySelector("#clear-screen h2").textContent =
+    currentLevel === 2 ? "CRATE ABOARD" : "DELIVERED";
+  document.querySelector("#clear-screen p").textContent =
+    currentLevel === 2 ? "The boat pushes off into the dark." : "The last window goes dark.";
   hud.hidden = true;
   playHint.hidden = true;
   touchUI.hidden = true;
@@ -1122,7 +1303,9 @@ function startGame(level = currentLevel) {
   clearScreen.hidden = true;
   hud.hidden = false;
   playHint.hidden = false;
-  playHint.textContent = level === 3
+  playHint.textContent = level === 2
+    ? "E LIFT CRATE · CARRYING = SLOW, ICE BREAKS · TWO PLATES HOLD THE BRIDGE"
+    : level === 3
     ? "WASD MOVE · SHIFT RUN · E DELIVER · F LAMP"
     : level === 4
       ? "WASD MOVE · SHIFT RUN · E DELIVER · TRIANGLE = REVERSE ECHO"
@@ -1146,11 +1329,17 @@ function fixedUpdate() {
   updateGate(loopTick);
   if (currentLevel === 2) {
     const pt = iceTileAt(player.x, player.z);
-    if (pt !== playerIceTile) { if (pt) damageIce(pt); playerIceTile = pt; }
+    if (pt !== playerIceTile) {
+      if (pt && !playerIceDamaged.has(pt)) { playerIceDamaged.add(pt); damageIce(pt, carryingCrate ? 3 : 1); }
+      playerIceTile = pt;
+    }
     for (const echo of echoes) {
       if (!echo.state) continue;
       const et = iceTileAt(echo.state.x, echo.state.z);
-      if (et !== echo.iceTile) { if (et) damageIce(et); echo.iceTile = et; }
+      if (et !== echo.iceTile) {
+        if (et && !echo.iceDamaged?.has(et)) { echo.iceDamaged?.add(et); damageIce(et, echo.state.carrying === 1 ? 3 : 1); }
+        echo.iceTile = et;
+      }
     }
     const under = iceTileAt(player.x, player.z);
     if (under && under.broken) { failIce(); return; }
@@ -1164,6 +1353,7 @@ function fixedUpdate() {
     yaw: player.yaw,
     running: player.running ? 1 : 0,
     lamp: lampOn ? 1 : 0,
+    carrying: carryingCrate ? 1 : 0,
   });
 
   loopTick += 1;
@@ -1569,5 +1759,14 @@ function init() {
   });
   console.info(`NIGHTFOLD Step 2 ready — Three.js ${THREE_VERSION}; fixed simulation ${STEP_HZ} Hz.`);
 }
+
+window.__nightfold = {
+  state: () => ({
+    level: currentLevel, gameState, loopTick, delivered, carryingCrate, gateOpen,
+    player: player ? { x: player.x, z: player.z } : null,
+    echoes: echoes.length,
+    platesHeld: currentLevel === 2 ? [harbourPlateHeld(0), harbourPlateHeld(1)] : null,
+  }),
+};
 
 init();
